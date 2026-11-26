@@ -284,10 +284,9 @@ class FirebaseBookingRepository implements BookingRepository {
     if (overlaps) {
       throw SlotUnavailableException('That time overlaps an existing slot.');
     }
-    await _slotRef(slotId).update({
-      'start': Timestamp.fromDate(start.toUtc()),
-      'end': Timestamp.fromDate(end.toUtc()),
-    });
+    await _slotRef(
+      slotId,
+    ).update({'start': Timestamp.fromDate(start.toUtc()), 'end': Timestamp.fromDate(end.toUtc())});
   }
 
   @override
