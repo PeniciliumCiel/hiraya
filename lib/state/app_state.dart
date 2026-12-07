@@ -28,12 +28,17 @@ class AppState extends ChangeNotifier {
   AppUser get me => _user!;
 
   bool _booting = true;
+  bool _sessionBusy = false;
+  String? _sessionError;
+  String? get sessionError => _sessionError;
+  bool _disposed = false;
 
   /// True until we know whether a saved session exists.
   bool get booting => _booting;
 
   @override
   void dispose() {
+    _disposed = true;
     _sub?.cancel();
     super.dispose();
   }
@@ -41,25 +46,59 @@ class AppState extends ChangeNotifier {
   // ---- auth ----
 
   Future<void> restoreSession() async {
+    if (_sessionBusy) return;
+    _sessionBusy = true;
+    _booting = true;
+    _sessionError = null;
+    _user = null;
+    notifyListeners();
     try {
       _user = await repo.restoreSession();
+    } on AuthFailure catch (error) {
+      _sessionError = error.message;
     } catch (_) {
-      _user = null;
+      _sessionError =
+          'Could not restore your session. Check your connection and retry.';
+    } finally {
+      _sessionBusy = false;
+      _booting = false;
+      if (!_disposed) notifyListeners();
     }
-    _booting = false;
-    notifyListeners();
   }
 
   /// Throws [AuthFailure] with a user-friendly message.
   Future<void> signIn(String email, String password) async {
-    _user = await repo.signIn(email, password);
-    notifyListeners();
+    if (_sessionBusy) return;
+    _sessionBusy = true;
+    try {
+      _user = await repo.signIn(email, password);
+    } on ProfileFailure catch (error) {
+      _sessionError = error.message;
+    } finally {
+      _sessionBusy = false;
+      if (!_disposed) notifyListeners();
+    }
   }
 
+  Future<void> sendPasswordReset(String email) => repo.sendPasswordReset(email);
+
   Future<void> logout() async {
+    if (_sessionBusy) return;
+    _sessionBusy = true;
     _user = null;
+    _sessionError = null;
+    _booting = true;
     notifyListeners();
-    await repo.signOut();
+    try {
+      await repo.signOut();
+    } catch (_) {
+      _sessionError =
+          'Could not sign out. Check your connection and try again.';
+    } finally {
+      _sessionBusy = false;
+      _booting = false;
+      if (!_disposed) notifyListeners();
+    }
   }
 
   int get unreadCount => _user == null ? 0 : repo.unreadCount(_user!.id);
@@ -68,7 +107,7 @@ class AppState extends ChangeNotifier {
     try {
       return await action();
     } finally {
-      notifyListeners();
+      if (!_disposed) notifyListeners();
     }
   }
 
@@ -131,7 +170,13 @@ class AppState extends ChangeNotifier {
 
   Future<void> markAllRead() => _run(() => repo.markAllRead(me.id));
   Future<void> signInDemo(AppUser user) async {
-    _user = await repo.signInDemo(user.id);
-    notifyListeners();
+    if (_sessionBusy) return;
+    _sessionBusy = true;
+    try {
+      _user = await repo.signInDemo(user.id);
+    } finally {
+      _sessionBusy = false;
+      if (!_disposed) notifyListeners();
+    }
   }
 }

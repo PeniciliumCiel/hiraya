@@ -24,6 +24,11 @@ class AuthFailure implements Exception {
   String toString() => message;
 }
 
+/// Authentication succeeded, but the account's profile could not be opened.
+class ProfileFailure extends AuthFailure {
+  ProfileFailure(super.message);
+}
+
 /// THE CONTRACT. Everyone codes against this interface.
 /// Do not change it without telling the lead (Person 1).
 ///
@@ -43,6 +48,7 @@ abstract class BookingRepository {
 
   /// Throws [AuthFailure] on bad credentials.
   Future<AppUser> signIn(String email, String password);
+  Future<void> sendPasswordReset(String email);
   Future<AppUser> signInDemo(String userId);
   Future<void> signOut();
 
@@ -111,7 +117,4 @@ abstract class BookingRepository {
   List<AppNotification> notificationsFor(String userId);
   int unreadCount(String userId);
   Future<void> markAllRead(String userId);
-
-  // --- Seed data ---
-  Future<void> seedFirestore() async {} // Add to interface
 }

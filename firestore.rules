@@ -1,0 +1,175 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function link(uid) {
+      return /databases/$(database)/documents/authProfiles/$(uid);
+    }
+    function user(id) {
+      return /databases/$(database)/documents/users/$(id);
+    }
+    function slot(id) {
+      return /databases/$(database)/documents/slots/$(id);
+    }
+    function booking(id) {
+      return /databases/$(database)/documents/bookings/$(id);
+    }
+    function linked() {
+      return request.auth != null && exists(link(request.auth.uid));
+    }
+    function profileId() {
+      return get(link(request.auth.uid)).data.profileId;
+    }
+    function role() {
+      return get(user(profileId())).data.role;
+    }
+    function active() {
+      return linked() && exists(user(profileId()))
+        && get(user(profileId())).data.get('active', true) == true
+        && role() in ['student', 'instructor', 'admin'];
+    }
+    function ownsInstructor(id) {
+      return role() == 'instructor' && profileId() == id;
+    }
+    function participant(data) {
+      return (role() == 'student' && data.studentId == profileId())
+        || ownsInstructor(data.instructorId);
+    }
+
+    // Provisioning and role changes use the console or a trusted server.
+    match /authProfiles/{uid} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+    }
+    match /users/{id} {
+      // This collection is the shared display directory. Keep private data elsewhere.
+      allow get: if (linked() && profileId() == id) || active();
+      allow list: if active();
+      allow update: if active() && ownsInstructor(id)
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['availabilitySchedules', 'availabilityRevision']);
+    }
+
+    match /slots/{id} {
+      function lockChange(next, previous) {
+        let bid = next.get('bookingId', '');
+        return bid is string && bid.size() > 0
+          && next.diff(previous).affectedKeys().hasOnly(['isLocked', 'inQueue', 'bookingId'])
+          && slotBookingChange(bid, next, previous);
+      }
+      function slotBookingChange(bid, next, previous) {
+        let after = getAfter(booking(bid)).data;
+        let before = exists(booking(bid)) ? get(booking(bid)).data : {};
+        let oldStatus = before.get('status', '');
+        let oldProposed = before.get('proposedSlotId', null);
+        return participant(after) && after.instructorId == previous.instructorId
+          && after.status != oldStatus
+          && ((!previous.isLocked
+              && next.isLocked
+              && ((after.status == 'pending' && oldStatus == '' && after.slotId == id && next.inQueue)
+                || (after.status == 'changeRequested' && after.proposedSlotId == id && !next.inQueue)))
+            || (previous.isLocked && previous.get('bookingId', bid) == bid
+              && ((after.status == 'completed' && after.slotId == id && next.isLocked && !next.inQueue)
+                || (oldStatus == 'changeRequested' && after.status == 'confirmed'
+                  && oldProposed == id && after.slotId == id && next.isLocked && next.inQueue)
+                || (!next.isLocked && !next.inQueue
+                  && ((before.get('slotId', '') == id
+                      && (after.status in ['rejected', 'canceled'] || after.slotId != id))
+                    || (oldStatus == 'changeRequested' && oldProposed == id && after.slotId != id))))));
+      }
+      function validTimes(data) {
+        return data.start is timestamp && data.end is timestamp && data.end > data.start;
+      }
+      allow read: if active();
+      allow create: if active() && ownsInstructor(request.resource.data.instructorId)
+        && request.resource.data.keys().hasOnly(['instructorId', 'start', 'end', 'isLocked', 'inQueue'])
+        && validTimes(request.resource.data)
+        && request.resource.data.isLocked == false && request.resource.data.inQueue == false;
+      allow update: if active() && (
+        (ownsInstructor(resource.data.instructorId) && resource.data.isLocked == false
+          && validTimes(request.resource.data)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['start', 'end']))
+        || lockChange(request.resource.data, resource.data));
+      allow delete: if active() && ownsInstructor(resource.data.instructorId) && resource.data.isLocked == false;
+    }
+
+    match /bookings/{id} {
+      function hasLock(slotId, inQueue) {
+        let data = getAfter(slot(slotId)).data;
+        return data.bookingId == id && data.isLocked == true && data.inQueue == inQueue;
+      }
+      function released(slotId) {
+        let data = getAfter(slot(slotId)).data;
+        return data.bookingId == id && data.isLocked == false && data.inQueue == false;
+      }
+      function validNewBooking(data) {
+        let source = get(slot(data.slotId)).data;
+        return data.keys().hasOnly(['studentId', 'instructorId', 'slotId', 'topic', 'fileName', 'status', 'statusBeforeCancel', 'createdAt'])
+          && data.studentId == profileId() && data.status == 'pending'
+          && data.statusBeforeCancel == 'confirmed'
+          && data.createdAt is timestamp
+          && data.topic is string && data.topic.size() > 0
+          && (data.get('fileName', null) == null || data.fileName is string)
+          && source.instructorId == data.instructorId && source.isLocked == false
+          && source.start > request.time && hasLock(data.slotId, true);
+      }
+      function beforeCutoff(slotId) {
+        return get(slot(slotId)).data.start > request.time + duration.value(3, 'h');
+      }
+      function validProposal(before, after, changed) {
+        let proposed = after.get('proposedSlotId', null);
+        return before.status in ['pending', 'confirmed'] && after.status == 'changeRequested'
+          && changed.hasOnly(['status', 'statusBeforeChange', 'changeRequestedBy', 'changeReason', 'proposedSlotId'])
+          && after.statusBeforeChange == before.status && after.changeRequestedBy == profileId()
+          && after.changeReason is string && after.changeReason.size() >= 10 && after.changeReason.size() <= 300
+          && beforeCutoff(before.slotId)
+          && (proposed == null || (proposed != before.slotId
+            && get(slot(proposed)).data.instructorId == before.instructorId
+            && get(slot(proposed)).data.isLocked == false
+            && beforeCutoff(proposed) && hasLock(proposed, false)));
+      }
+      function validChangeReview(before, after, changed) {
+        let proposed = before.get('proposedSlotId', null);
+        return before.status == 'changeRequested' && before.changeRequestedBy != profileId()
+          && changed.hasOnly(['status', 'changeRequestedBy', 'changeReason', 'proposedSlotId', 'slotId'])
+          && after.changeRequestedBy == null && after.changeReason == null && after.proposedSlotId == null
+          && ((after.slotId == before.slotId && after.status == before.statusBeforeChange
+                && (proposed == null || released(proposed)))
+            || (beforeCutoff(before.slotId) && released(before.slotId)
+                && ((proposed == null && after.status == 'canceled' && after.slotId == before.slotId)
+                  || (proposed != null && after.slotId == proposed && after.status == 'confirmed'
+                    && beforeCutoff(proposed) && hasLock(proposed, true)))));
+      }
+      function validInstructorReview(before, after, changed) {
+        return ownsInstructor(before.instructorId) && changed.hasOnly(['status'])
+          && ((before.status == 'pending' && (after.status == 'confirmed'
+                  || (after.status == 'rejected' && released(before.slotId))))
+            || (before.status == 'confirmed' && after.status == 'completed' && hasLock(before.slotId, false))
+            || (before.status == 'cancelRequested' && (after.status == before.statusBeforeCancel
+                  || (after.status == 'canceled' && released(before.slotId)))));
+      }
+      allow read: if active() && participant(resource.data);
+      allow create: if active() && role() == 'student' && validNewBooking(request.resource.data);
+      allow update: if active() && participant(resource.data)
+        && (validInstructorReview(resource.data, request.resource.data, request.resource.data.diff(resource.data).affectedKeys())
+          || validProposal(resource.data, request.resource.data, request.resource.data.diff(resource.data).affectedKeys())
+          || validChangeReview(resource.data, request.resource.data, request.resource.data.diff(resource.data).affectedKeys()));
+    }
+
+    match /notifications/{id} {
+      function bookingNotification(data) {
+        let ref = booking(data.bookingId);
+        let after = getAfter(ref).data;
+        return participant(after) && data.userId in [after.studentId, after.instructorId]
+          && (!exists(ref) || get(ref).data.status != after.status);
+      }
+      allow read: if active() && resource.data.userId == profileId();
+      allow create: if active()
+        && request.resource.data.keys().hasOnly(['userId', 'bookingId', 'message', 'read', 'createdAt'])
+        && request.resource.data.read == false && request.resource.data.createdAt is timestamp
+        && request.resource.data.message is string && request.resource.data.message.size() <= 500
+        && bookingNotification(request.resource.data);
+      allow update: if active() && resource.data.userId == profileId()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])
+        && request.resource.data.read == true;
+    }
+  }
+}

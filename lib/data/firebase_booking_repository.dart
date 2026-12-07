@@ -50,13 +50,11 @@ class FirebaseBookingRepository implements BookingRepository {
   @override
   Future<AppUser?> restoreSession() async {
     final fbUser = await _auth.authStateChanges().first;
-    if (fbUser == null) return null;
-    try {
-      return await _loadProfile(fbUser);
-    } catch (e) {
-      debugPrint('restoreSession failed: $e');
+    if (fbUser == null) {
+      await _stopSync();
       return null;
     }
+    return _loadProfile(fbUser);
   }
 
   @override
@@ -75,6 +73,22 @@ class FirebaseBookingRepository implements BookingRepository {
     await _auth.signOut();
   }
 
+  @override
+  Future<void> sendPasswordReset(String email) async {
+    try {
+      await _auth.sendPasswordResetEmail(email: email.trim());
+    } on FirebaseAuthException catch (error) {
+      // SDKs without email-enumeration protection can report unknown accounts.
+      if (error.code == 'user-not-found' || error.code == 'user-disabled') return;
+      throw AuthFailure(switch (error.code) {
+        'network-request-failed' => 'Check your connection and try again.',
+        'too-many-requests' => 'Too many attempts. Wait a moment and try again.',
+        'invalid-email' => 'Enter a valid email address.',
+        _ => 'Could not send the reset email. Please try again.',
+      });
+    }
+  }
+
   String _authMessage(String code) => switch (code) {
     'invalid-credential' ||
     'wrong-password' ||
@@ -83,26 +97,39 @@ class FirebaseBookingRepository implements BookingRepository {
     'user-disabled' => 'This account has been disabled.',
     'too-many-requests' => 'Too many attempts. Try again later.',
     'network-request-failed' => 'No connection. Check your internet and try again.',
-    _ => 'Could not sign in ($code).',
+    _ => 'Could not sign in. Please try again.',
   };
 
   Future<AppUser> _loadProfile(User fbUser) async {
-    final doc = await _db.collection('users').doc(fbUser.uid).get();
-    final me = doc.exists ? _userFrom(doc) : null;
-    if (me == null || doc.data()?['active'] == false) {
-      await _auth.signOut();
-      throw AuthFailure(
-        'This account is not set up or has been deactivated. Contact your administrator.',
-      );
+    await _stopSync();
+    try {
+      const server = GetOptions(source: Source.server);
+      final link = await _db.collection('authProfiles').doc(fbUser.uid).get(server);
+      final profileId = link.data()?['profileId'];
+      if (profileId is! String || profileId.isEmpty || profileId.contains('/')) {
+        throw ProfileFailure('No profile is linked to this account. Contact your administrator.');
+      }
+      final doc = await _db.collection('users').doc(profileId).get(server);
+      if (!doc.exists || doc.data()?['active'] == false) {
+        throw ProfileFailure('This profile is missing or inactive. Contact your administrator.');
+      }
+      final me = _userFrom(doc, authUid: fbUser.uid);
+      if (me == null) {
+        throw ProfileFailure('This profile has an unsupported role. Contact your administrator.');
+      }
+      if (me.role != UserRole.admin) await _startSync(me);
+      return me;
+    } on ProfileFailure {
+      rethrow;
+    } catch (_) {
+      await _stopSync();
+      throw ProfileFailure('Could not load your profile. Check your connection and retry.');
     }
-    await _startSync(me);
-    return me;
   }
 
   // ---------------------------------------------------------------- sync
 
   Future<void> _startSync(AppUser me) async {
-    await _stopSync();
     final byMe = me.role == UserRole.student ? 'studentId' : 'instructorId';
     final listeners = <Future<void>>[
       _listen(_db.collection('users'), (snap) {
@@ -132,19 +159,18 @@ class FirebaseBookingRepository implements BookingRepository {
         _notifications = snap.docs.map(_notificationFrom).toList();
       }),
     ];
-    await Future.wait(listeners);
+    await Future.wait(listeners, eagerError: true).timeout(const Duration(seconds: 20));
   }
 
   Future<void> _stopSync() async {
-    for (final s in _subs) {
-      await s.cancel();
-    }
+    final cancellations = _subs.map((sub) => sub.cancel()).toList();
     _subs.clear();
-    // _users = [];
+    _users = [];
     _slots = [];
     _bookings = [];
     _notifications = [];
     _availability = [];
+    await Future.wait(cancellations);
   }
 
   /// Subscribes to a query. The returned future completes after the first
@@ -155,11 +181,16 @@ class FirebaseBookingRepository implements BookingRepository {
   ) {
     final first = Completer<void>();
     _subs.add(
-      query.snapshots().listen(
+      query.snapshots(includeMetadataChanges: true).listen(
         (snap) {
-          apply(snap);
-          _changes.add(null);
-          if (!first.isCompleted) first.complete();
+          if (!first.isCompleted && snap.metadata.isFromCache) return;
+          try {
+            apply(snap);
+            _changes.add(null);
+            if (!first.isCompleted) first.complete();
+          } catch (error, stackTrace) {
+            if (!first.isCompleted) first.completeError(error, stackTrace);
+          }
         },
         onError: (Object e) {
           debugPrint('Firestore listener error: $e');
@@ -172,13 +203,14 @@ class FirebaseBookingRepository implements BookingRepository {
 
   // ------------------------------------------------------------- parsing
 
-  AppUser? _userFrom(DocumentSnapshot<Map<String, dynamic>> d) {
+  AppUser? _userFrom(DocumentSnapshot<Map<String, dynamic>> d, {String? authUid}) {
     final m = d.data();
     if (m == null) return null;
     final role = switch (m['role']) {
       'student' => UserRole.student,
       'instructor' => UserRole.instructor,
-      _ => null, // e.g. admin: not handled by the app yet
+      'admin' => UserRole.admin,
+      _ => null,
     };
     if (role == null) return null;
     return AppUser(
@@ -186,6 +218,7 @@ class FirebaseBookingRepository implements BookingRepository {
       name: m['name'] as String? ?? 'Unknown',
       role: role,
       department: m['department'] as String? ?? '',
+      authUid: authUid,
     );
   }
 
@@ -423,8 +456,9 @@ class FirebaseBookingRepository implements BookingRepository {
     return list;
   }
 
-  Map<String, dynamic> _notif(String userId, String message) => {
+  Map<String, dynamic> _notif(String bookingId, String userId, String message) => {
     'userId': userId,
+    'bookingId': bookingId,
     'message': message,
     'read': false,
     'createdAt': Timestamp.fromDate(DateTime.now().toUtc()),
@@ -433,7 +467,9 @@ class FirebaseBookingRepository implements BookingRepository {
   DocumentReference<Map<String, dynamic>> _newNotifRef() => _db.collection('notifications').doc();
 
   /// Frees a slot (booking rejected, canceled or moved away).
-  Map<String, dynamic> get _freed => {'isLocked': false, 'inQueue': false};
+  Map<String, dynamic> _freed(String bookingId) => {
+    'isLocked': false, 'inQueue': false, 'bookingId': bookingId,
+  };
 
   @override
   Future<Booking> book({
@@ -455,7 +491,7 @@ class FirebaseBookingRepository implements BookingRepository {
         throw SlotUnavailableException();
       }
       final slot = _slotFrom(snap);
-      tx.update(slotRef, {'isLocked': true, 'inQueue': true});
+      tx.update(slotRef, {'isLocked': true, 'inQueue': true, 'bookingId': bookingRef.id});
       tx.set(bookingRef, {
         'studentId': studentId,
         'instructorId': slot.instructorId,
@@ -469,6 +505,7 @@ class FirebaseBookingRepository implements BookingRepository {
       tx.set(
         _newNotifRef(),
         _notif(
+          bookingRef.id,
           slot.instructorId,
           'New request from ${_name(studentId)} for ${fmtDateTime(slot.start)}.',
         ),
@@ -476,6 +513,7 @@ class FirebaseBookingRepository implements BookingRepository {
       tx.set(
         _newNotifRef(),
         _notif(
+          bookingRef.id,
           studentId,
           'Request sent to ${_name(slot.instructorId)} for ${fmtDateTime(slot.start)}. Waiting for approval.',
         ),
@@ -540,7 +578,7 @@ class FirebaseBookingRepository implements BookingRepository {
             !isBeforeBookingChangeCutoff(proposedSlot.start)) {
           throw SlotUnavailableException('That instructor time is no longer available.');
         }
-        tx.update(proposedSlotRef!, {'isLocked': true, 'inQueue': false});
+        tx.update(proposedSlotRef!, {'isLocked': true, 'inQueue': false, 'bookingId': bookingId});
       }
 
       final recipientId = requesterId == booking.studentId
@@ -560,6 +598,7 @@ class FirebaseBookingRepository implements BookingRepository {
       tx.set(
         _newNotifRef(),
         _notif(
+          bookingId,
           recipientId,
           '${_name(requesterId)} requested to $action. Reason: $normalizedReason',
         ),
@@ -567,6 +606,7 @@ class FirebaseBookingRepository implements BookingRepository {
       tx.set(
         _newNotifRef(),
         _notif(
+          bookingId,
           requesterId,
           'Your request to $action was sent to ${_name(recipientId)} for approval.',
         ),
@@ -632,26 +672,26 @@ class FirebaseBookingRepository implements BookingRepository {
       if (approve) {
         if (proposedSlot == null) {
           update['status'] = BookingStatus.canceled.name;
-          tx.update(currentSlotRef, _freed);
+          tx.update(currentSlotRef, _freed(bookingId));
         } else {
           update
             ..['slotId'] = proposedSlot.id
             ..['status'] = BookingStatus.confirmed.name;
-          tx.update(currentSlotRef, _freed);
-          tx.update(proposedSlotRef!, {'isLocked': true, 'inQueue': true});
+          tx.update(currentSlotRef, _freed(bookingId));
+          tx.update(proposedSlotRef!, {'isLocked': true, 'inQueue': true, 'bookingId': bookingId});
         }
       } else {
         update['status'] = booking.statusBeforeChange.name;
         if (proposedSlotRef != null) {
-          tx.update(proposedSlotRef, _freed);
+          tx.update(proposedSlotRef, _freed(bookingId));
         }
       }
       tx.update(bookingRef, update);
       tx.set(
         _newNotifRef(),
-        _notif(requesterId, '${_name(reviewerId)} $response your $action request.'),
+        _notif(bookingId, requesterId, '${_name(reviewerId)} $response your $action request.'),
       );
-      tx.set(_newNotifRef(), _notif(reviewerId, 'You $response the $action request.'));
+      tx.set(_newNotifRef(), _notif(bookingId, reviewerId, 'You $response the $action request.'));
     });
   }
 
@@ -669,6 +709,7 @@ class FirebaseBookingRepository implements BookingRepository {
         ..set(
           _newNotifRef(),
           _notif(
+            b.id,
             b.studentId,
             '${_name(b.instructorId)} approved your consultation on ${fmtDateTime(slot.start)}.',
           ),
@@ -676,10 +717,11 @@ class FirebaseBookingRepository implements BookingRepository {
     } else {
       batch
         ..update(_bookingRef(b.id), {'status': BookingStatus.rejected.name})
-        ..update(_slotRef(slot.id), _freed)
+        ..update(_slotRef(slot.id), _freed(b.id))
         ..set(
           _newNotifRef(),
           _notif(
+            b.id,
             b.studentId,
             '${_name(b.instructorId)} declined your request for ${fmtDateTime(slot.start)}.',
           ),
@@ -697,10 +739,11 @@ class FirebaseBookingRepository implements BookingRepository {
     if (approve) {
       batch
         ..update(_bookingRef(b.id), {'status': BookingStatus.canceled.name})
-        ..update(_slotRef(slot.id), _freed)
+        ..update(_slotRef(slot.id), _freed(b.id))
         ..set(
           _newNotifRef(),
           _notif(
+            b.id,
             b.studentId,
             '${_name(b.instructorId)} approved your cancellation for ${fmtDateTime(slot.start)}.',
           ),
@@ -708,6 +751,7 @@ class FirebaseBookingRepository implements BookingRepository {
         ..set(
           _newNotifRef(),
           _notif(
+            b.id,
             b.instructorId,
             'You approved ${_name(b.studentId)} cancellation for ${fmtDateTime(slot.start)}.',
           ),
@@ -718,6 +762,7 @@ class FirebaseBookingRepository implements BookingRepository {
         ..set(
           _newNotifRef(),
           _notif(
+            b.id,
             b.studentId,
             '${_name(b.instructorId)} declined your cancellation for ${fmtDateTime(slot.start)}. The booking stays.',
           ),
@@ -725,6 +770,7 @@ class FirebaseBookingRepository implements BookingRepository {
         ..set(
           _newNotifRef(),
           _notif(
+            b.id,
             b.instructorId,
             'You declined ${_name(b.studentId)} cancellation for ${fmtDateTime(slot.start)}.',
           ),
@@ -739,10 +785,10 @@ class FirebaseBookingRepository implements BookingRepository {
     if (b.status != BookingStatus.confirmed) return;
     final batch = _db.batch()
       ..update(_bookingRef(b.id), {'status': BookingStatus.completed.name})
-      ..update(_slotRef(b.slotId), {'inQueue': false})
+      ..update(_slotRef(b.slotId), {'inQueue': false, 'bookingId': b.id})
       ..set(
         _newNotifRef(),
-        _notif(b.studentId, 'Your consultation with ${_name(b.instructorId)} is marked completed.'),
+        _notif(b.id, b.studentId, 'Your consultation with ${_name(b.instructorId)} is marked completed.'),
       );
     await batch.commit();
   }
@@ -792,148 +838,8 @@ class FirebaseBookingRepository implements BookingRepository {
     await batch.commit();
   }
 
-  // -------------------------------------------------------- developer options
-
-  /// Seeds Firestore with initial demo users, slots, and bookings.
-  @override
-  Future<void> seedFirestore() async {
-    final batch = _db.batch();
-
-    // 1. Seed Users (matching the demo accounts)
-    final demoUsers = [
-      {
-        'id': 's1',
-        'name': 'Ana Villanueva',
-        'role': 'student',
-        'department': 'BS Information Technology',
-        'active': true,
-      },
-      {
-        'id': 's2',
-        'name': 'Ben Ramos',
-        'role': 'student',
-        'department': 'BS Information Technology',
-        'active': true,
-      },
-      {
-        'id': 's3',
-        'name': 'Carla Mendoza',
-        'role': 'student',
-        'department': 'BS Information Technology',
-        'active': true,
-      },
-      {
-        'id': 'i1',
-        'name': 'Prof. Reyes',
-        'role': 'instructor',
-        'department': 'IT Department',
-        'active': true,
-      },
-      {
-        'id': 'i2',
-        'name': 'Prof. Santos',
-        'role': 'instructor',
-        'department': 'IT Department',
-        'active': true,
-      },
-      {
-        'id': 'i3',
-        'name': 'Prof. Dela Cruz',
-        'role': 'instructor',
-        'department': 'IT Department',
-        'active': true,
-      },
-    ];
-
-    for (final u in demoUsers) {
-      final ref = _db.collection('users').doc(u['id'] as String);
-      final data = Map<String, dynamic>.from(u);
-      if (u['role'] == 'instructor') {
-        data['availabilitySchedules'] = {
-          for (final schedule in InstructorAvailability.defaults(u['id'] as String))
-            '${schedule.weekday}': {
-              'isAvailable': schedule.isAvailable,
-              'startMinute': schedule.startMinute,
-              'endMinute': schedule.endMinute,
-              'slotMinutes': schedule.slotMinutes,
-            },
-        };
-      }
-      batch.set(ref, data, SetOptions(merge: true));
-    }
-
-    // 2. Seed the default four-week weekday schedule.
-    final today = DateTime.now();
-    final instructorIds = ['i1', 'i2', 'i3'];
-    for (final instId in instructorIds) {
-      for (var dayOffset = 1; dayOffset <= 28; dayOffset++) {
-        final day = DateTime(today.year, today.month, today.day + dayOffset);
-        final schedule = InstructorAvailability.defaults(instId)[day.weekday - 1];
-        if (!schedule.isAvailable) continue;
-
-        for (
-          var minute = schedule.startMinute;
-          minute + schedule.slotMinutes <= schedule.endMinute;
-          minute += schedule.slotMinutes
-        ) {
-          final start = DateTime(day.year, day.month, day.day, minute ~/ 60, minute % 60);
-          final end = start.add(Duration(minutes: schedule.slotMinutes));
-
-          final slotId = 'slot_${instId}_${dayOffset}_$minute';
-          final slotRef = _db.collection('slots').doc(slotId);
-
-          batch.set(slotRef, {
-            'instructorId': instId,
-            'start': Timestamp.fromDate(start.toUtc()),
-            'end': Timestamp.fromDate(end.toUtc()),
-            'isLocked': false,
-            'inQueue': false,
-          }, SetOptions(merge: true));
-        }
-      }
-    }
-
-    await batch.commit();
-    debugPrint('Firestore database seeded successfully!');
-  }
-
-  Future<void> loadDemoUsers() async {
-    final snapshot = await _db.collection('users').get();
-
-    _users = snapshot.docs
-        .where((d) => d.data()['active'] != false)
-        .map(_userFrom)
-        .whereType<AppUser>()
-        .toList();
-
-    _changes.add(null);
-
-    debugPrint('Loaded ${_users.length} users');
-  }
-
   @override
   Future<AppUser> signInDemo(String userId) async {
-    try {
-      // Find the selected user in Firestore.
-      final doc = await _db.collection('users').doc(userId).get();
-
-      if (!doc.exists || doc.data()?['active'] == false) {
-        throw AuthFailure('Demo account not found or inactive.');
-      }
-
-      final user = _userFrom(doc);
-
-      if (user == null) {
-        throw AuthFailure('Invalid demo account.');
-      }
-
-      // Start Firestore listeners for this user.
-      await _startSync(user);
-
-      return user;
-    } catch (e) {
-      if (e is AuthFailure) rethrow;
-      throw AuthFailure('Could not load demo account: $e');
-    }
+    throw AuthFailure('Demo sign-in is available in mock mode.');
   }
 }

@@ -1,4 +1,4 @@
-enum UserRole { student, instructor }
+enum UserRole { student, instructor, admin }
 
 class AppUser {
   const AppUser({
@@ -6,12 +6,14 @@ class AppUser {
     required this.name,
     required this.role,
     required this.department,
+    this.authUid,
   });
 
   final String id;
   final String name;
   final UserRole role;
   final String department;
+  final String? authUid;
 
   String get initials {
     final parts = name.split(' ').where((p) => p.isNotEmpty).toList();

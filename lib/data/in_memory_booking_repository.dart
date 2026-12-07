@@ -108,6 +108,11 @@ class InMemoryBookingRepository implements BookingRepository {
   @override
   Future<void> signOut() async => _current = null;
 
+  @override
+  Future<void> sendPasswordReset(String email) async {
+    throw AuthFailure('Password reset is available in Firebase mode.');
+  }
+
   // ---------------------------------------------------------------- seed
 
   void _seed() {
@@ -681,9 +686,4 @@ class InMemoryBookingRepository implements BookingRepository {
     }
   }
 
-  @override
-  Future<void> seedFirestore() {
-    // TODO: implement seedFirestore
-    throw UnimplementedError();
-  }
 }
