@@ -210,9 +210,11 @@ class _BookingCard extends StatelessWidget {
                           child: Text('${i + 1}'),
                         ),
                         title: Text(
-                          queue[i].id == booking.id ? 'You' : 'Another student',
+                          queue[i].id == booking.slotId
+                              ? 'You'
+                              : 'Another student',
                           style: TextStyle(
-                            fontWeight: queue[i].id == booking.id
+                            fontWeight: queue[i].id == booking.slotId
                                 ? FontWeight.bold
                                 : FontWeight.normal,
                           ),

@@ -24,6 +24,7 @@ class _BookConsultationScreenState extends State<BookConsultationScreen> {
   final _formKey = GlobalKey<FormState>();
   final _topicCtrl = TextEditingController();
   String? _fileName;
+  bool _isSaving = false;
 
   @override
   void dispose() {
@@ -31,22 +32,38 @@ class _BookConsultationScreenState extends State<BookConsultationScreen> {
     super.dispose();
   }
 
-  void _submit() {
-    if (!_formKey.currentState!.validate()) return;
-    final messenger = ScaffoldMessenger.of(context);
-    final nav = Navigator.of(context);
+  Future<void> _submit() async {
+    if (_isSaving || !_formKey.currentState!.validate()) return;
+    final route = ModalRoute.of(context);
+    setState(() => _isSaving = true);
+
+    String? errorMessage;
     try {
-      context
-          .read<AppState>()
-          .book(widget.slot, _topicCtrl.text.trim(), fileName: _fileName);
-      nav.popUntil((route) => route.isFirst);
-      messenger.showSnackBar(
-        const SnackBar(content: Text('Request sent! Check the Bookings tab.')),
+      await context.read<AppState>().book(
+        widget.slot,
+        _topicCtrl.text.trim(),
+        fileName: _fileName,
       );
     } on SlotUnavailableException catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text(e.message)));
-      nav.pop();
+      errorMessage = e.message;
+    } catch (_) {
+      errorMessage = 'Could not save your booking. Please try again.';
     }
+
+    if (!mounted || route?.isActive == false) return;
+    setState(() => _isSaving = false);
+    if (route?.isCurrent == false) return;
+
+    final messenger = ScaffoldMessenger.of(context);
+    if (errorMessage != null) {
+      messenger.showSnackBar(SnackBar(content: Text(errorMessage)));
+      return;
+    }
+
+    Navigator.of(context).popUntil((route) => route.isFirst);
+    messenger.showSnackBar(
+      const SnackBar(content: Text('Request sent! Check the Bookings tab.')),
+    );
   }
 
   @override
@@ -105,10 +122,10 @@ class _BookConsultationScreenState extends State<BookConsultationScreen> {
             ),
           const SizedBox(height: 24),
           FilledButton(
-            onPressed: _submit,
-            child: const Padding(
-              padding: EdgeInsets.symmetric(vertical: 12),
-              child: Text('Confirm booking'),
+            onPressed: _isSaving ? null : _submit,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Text(_isSaving ? 'Saving…' : 'Confirm booking'),
             ),
           ),
           const SizedBox(height: 8),

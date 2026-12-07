@@ -11,6 +11,7 @@ import '../models/booking.dart';
 import '../models/booking_change_policy.dart';
 import '../models/instructor_availability.dart';
 import '../models/slot.dart';
+import 'availability_publication.dart';
 import 'booking_repository.dart';
 
 /// Firebase (Auth + Cloud Firestore) implementation.
@@ -61,10 +62,7 @@ class FirebaseBookingRepository implements BookingRepository {
   @override
   Future<AppUser> signIn(String email, String password) async {
     try {
-      final cred = await _auth.signInWithEmailAndPassword(
-        email: email.trim(),
-        password: password,
-      );
+      final cred = await _auth.signInWithEmailAndPassword(email: email.trim(), password: password);
       return await _loadProfile(cred.user!);
     } on FirebaseAuthException catch (e) {
       throw AuthFailure(_authMessage(e.code));
@@ -84,8 +82,7 @@ class FirebaseBookingRepository implements BookingRepository {
     'invalid-email' => 'Wrong email or password.',
     'user-disabled' => 'This account has been disabled.',
     'too-many-requests' => 'Too many attempts. Try again later.',
-    'network-request-failed' =>
-      'No connection. Check your internet and try again.',
+    'network-request-failed' => 'No connection. Check your internet and try again.',
     _ => 'Could not sign in ($code).',
   };
 
@@ -117,13 +114,11 @@ class FirebaseBookingRepository implements BookingRepository {
         _availability = [
           for (final doc in snap.docs)
             if (doc.data()['role'] == 'instructor')
-              if (doc.data()['availabilitySchedules']
-                  case final Map<String, dynamic> schedules)
+              if (doc.data()['availabilitySchedules'] case final Map<String, dynamic> schedules)
                 for (final entry in schedules.entries)
                   if (int.tryParse(entry.key) case final int weekday)
                     if (entry.value case final Map<String, dynamic> values)
-                      if (weekday >= DateTime.monday &&
-                          weekday <= DateTime.sunday)
+                      if (weekday >= DateTime.monday && weekday <= DateTime.sunday)
                         _availabilityFrom(doc.id, weekday, values),
         ];
       }),
@@ -133,12 +128,9 @@ class FirebaseBookingRepository implements BookingRepository {
       _listen(_db.collection('bookings').where(byMe, isEqualTo: me.id), (snap) {
         _bookings = snap.docs.map(_bookingFrom).toList();
       }),
-      _listen(
-        _db.collection('notifications').where('userId', isEqualTo: me.id),
-        (snap) {
-          _notifications = snap.docs.map(_notificationFrom).toList();
-        },
-      ),
+      _listen(_db.collection('notifications').where('userId', isEqualTo: me.id), (snap) {
+        _notifications = snap.docs.map(_notificationFrom).toList();
+      }),
     ];
     await Future.wait(listeners);
   }
@@ -224,17 +216,11 @@ class FirebaseBookingRepository implements BookingRepository {
         createdAt: (m['createdAt'] as Timestamp).toDate(),
         status: _status(m['status'], BookingStatus.pending),
       )
-      ..statusBeforeCancel = _status(
-        m['statusBeforeCancel'],
-        BookingStatus.confirmed,
-      )
+      ..statusBeforeCancel = _status(m['statusBeforeCancel'], BookingStatus.confirmed)
       ..changeRequestedBy = m['changeRequestedBy'] as String?
       ..changeReason = m['changeReason'] as String?
       ..proposedSlotId = m['proposedSlotId'] as String?
-      ..statusBeforeChange = _status(
-        m['statusBeforeChange'],
-        BookingStatus.confirmed,
-      );
+      ..statusBeforeChange = _status(m['statusBeforeChange'], BookingStatus.confirmed);
   }
 
   InstructorAvailability _availabilityFrom(
@@ -246,14 +232,9 @@ class FirebaseBookingRepository implements BookingRepository {
       instructorId: instructorId,
       weekday: weekday,
       isAvailable: data['isAvailable'] as bool? ?? false,
-      startMinute:
-          data['startMinute'] as int? ??
-          InstructorAvailability.defaultStartMinute,
-      endMinute:
-          data['endMinute'] as int? ?? InstructorAvailability.defaultEndMinute,
-      slotMinutes:
-          data['slotMinutes'] as int? ??
-          InstructorAvailability.defaultSlotMinutes,
+      startMinute: data['startMinute'] as int? ?? InstructorAvailability.defaultStartMinute,
+      endMinute: data['endMinute'] as int? ?? InstructorAvailability.defaultEndMinute,
+      slotMinutes: data['slotMinutes'] as int? ?? InstructorAvailability.defaultSlotMinutes,
     );
   }
 
@@ -274,8 +255,7 @@ class FirebaseBookingRepository implements BookingRepository {
   List<AppUser> get users => List.unmodifiable(_users);
 
   @override
-  List<AppUser> get instructors =>
-      _users.where((u) => u.role == UserRole.instructor).toList();
+  List<AppUser> get instructors => _users.where((u) => u.role == UserRole.instructor).toList();
 
   @override
   AppUser? userById(String id) => _users.where((u) => u.id == id).firstOrNull;
@@ -284,8 +264,7 @@ class FirebaseBookingRepository implements BookingRepository {
 
   // --------------------------------------------------------------- slots
 
-  DocumentReference<Map<String, dynamic>> _slotRef(String id) =>
-      _db.collection('slots').doc(id);
+  DocumentReference<Map<String, dynamic>> _slotRef(String id) => _db.collection('slots').doc(id);
 
   DocumentReference<Map<String, dynamic>> _bookingRef(String id) =>
       _db.collection('bookings').doc(id);
@@ -318,56 +297,73 @@ class FirebaseBookingRepository implements BookingRepository {
   }
 
   @override
-  Future<void> saveAvailability(InstructorAvailability availability) async {
-    final ref = _db.collection('users').doc(availability.instructorId);
-    await ref.update({
-      'availabilitySchedules.${availability.weekday}': {
-        'isAvailable': availability.isAvailable,
-        'startMinute': availability.startMinute,
-        'endMinute': availability.endMinute,
-        'slotMinutes': availability.slotMinutes,
-      },
+  Future<int> saveAvailability(InstructorAvailability availability) {
+    final instructor = _db.collection('users').doc(availability.instructorId);
+    final slots = _db.collection('slots');
+    final publication = AvailabilityPublication(availability, DateTime.now());
+    return _db.runTransaction((tx) async {
+      // Read the instructor before discovering slots so another publication
+      // invalidates this attempt and retries discovery with the new slots.
+      await tx.get(instructor);
+      final candidates = await slots
+          .where('instructorId', isEqualTo: availability.instructorId)
+          .get(const GetOptions(source: Source.server));
+      // Re-read each candidate in the transaction to conflict with booking
+      // writes, even if the slot looked open when the query ran.
+      final current = <Slot>[];
+      for (final doc in candidates.docs) {
+        if (!publication.includes(_slotFrom(doc))) continue;
+        final snapshot = await tx.get(doc.reference);
+        if (snapshot.exists) current.add(_slotFrom(snapshot));
+      }
+      final plan = publication.plan(current);
+
+      for (final slot in plan.remove) {
+        tx.delete(slots.doc(slot.id));
+      }
+      for (final slot in plan.add) {
+        tx.set(
+          slots.doc(),
+          _slotData(availability.instructorId, slot.start, slot.end),
+        );
+      }
+      tx.update(instructor, {
+        'availabilitySchedules.${availability.weekday}': {
+          'isAvailable': availability.isAvailable,
+          'startMinute': availability.startMinute,
+          'endMinute': availability.endMinute,
+          'slotMinutes': availability.slotMinutes,
+        },
+        // Force a new version even if the weekly settings stayed the same.
+        'availabilityRevision': FieldValue.increment(1),
+      });
+      return plan.bookedCount;
     });
-    _availability = [
-      ..._availability.where(
-        (entry) =>
-            entry.instructorId != availability.instructorId ||
-            entry.weekday != availability.weekday,
-      ),
-      availability,
-    ]..sort((a, b) => a.weekday.compareTo(b.weekday));
-    _changes.add(null);
   }
 
-  @override
-  Future<Slot> addSlot(
+  Map<String, dynamic> _slotData(
     String instructorId,
     DateTime start,
     DateTime end,
-  ) async {
+  ) => {
+    'instructorId': instructorId,
+    'start': Timestamp.fromDate(start.toUtc()),
+    'end': Timestamp.fromDate(end.toUtc()),
+    'isLocked': false,
+    'inQueue': false,
+  };
+
+  @override
+  Future<Slot> addSlot(String instructorId, DateTime start, DateTime end) async {
     final overlaps = _slots.any(
-      (s) =>
-          s.instructorId == instructorId &&
-          s.start.isBefore(end) &&
-          start.isBefore(s.end),
+      (s) => s.instructorId == instructorId && s.start.isBefore(end) && start.isBefore(s.end),
     );
     if (overlaps) {
       throw SlotUnavailableException('That time overlaps an existing slot.');
     }
     final ref = _db.collection('slots').doc();
-    await ref.set({
-      'instructorId': instructorId,
-      'start': Timestamp.fromDate(start.toUtc()),
-      'end': Timestamp.fromDate(end.toUtc()),
-      'isLocked': false,
-      'inQueue': false,
-    });
-    final slot = Slot(
-      id: ref.id,
-      instructorId: instructorId,
-      start: start,
-      end: end,
-    );
+    await ref.set(_slotData(instructorId, start, end));
+    final slot = Slot(id: ref.id, instructorId: instructorId, start: start, end: end);
     _slots.add(slot);
     _changes.add(null);
     return slot;
@@ -400,9 +396,7 @@ class FirebaseBookingRepository implements BookingRepository {
     final slot = slotById(slotId);
     if (slot == null) return;
     if (slot.isLocked) {
-      throw SlotUnavailableException(
-        'This slot is booked. Cancel the booking first.',
-      );
+      throw SlotUnavailableException('This slot is booked. Cancel the booking first.');
     }
     await _slotRef(slotId).delete();
     _slots.removeWhere((entry) => entry.id == slotId);
@@ -424,9 +418,7 @@ class FirebaseBookingRepository implements BookingRepository {
 
   @override
   List<Booking> bookingsForInstructor(String instructorId) {
-    final list = _bookings
-        .where((b) => b.instructorId == instructorId)
-        .toList();
+    final list = _bookings.where((b) => b.instructorId == instructorId).toList();
     list.sort((a, b) => _slotStart(a).compareTo(_slotStart(b)));
     return list;
   }
@@ -438,8 +430,7 @@ class FirebaseBookingRepository implements BookingRepository {
     'createdAt': Timestamp.fromDate(DateTime.now().toUtc()),
   };
 
-  DocumentReference<Map<String, dynamic>> _newNotifRef() =>
-      _db.collection('notifications').doc();
+  DocumentReference<Map<String, dynamic>> _newNotifRef() => _db.collection('notifications').doc();
 
   /// Frees a slot (booking rejected, canceled or moved away).
   Map<String, dynamic> get _freed => {'isLocked': false, 'inQueue': false};
@@ -510,9 +501,7 @@ class FirebaseBookingRepository implements BookingRepository {
     String? proposedSlotId,
   }) async {
     final bookingRef = _bookingRef(bookingId);
-    final proposedSlotRef = proposedSlotId == null
-        ? null
-        : _slotRef(proposedSlotId);
+    final proposedSlotRef = proposedSlotId == null ? null : _slotRef(proposedSlotId);
     final reasonError = bookingChangeReasonError(reason);
     if (reasonError != null) throw StateError(reasonError);
 
@@ -524,44 +513,32 @@ class FirebaseBookingRepository implements BookingRepository {
       final booking = _bookingFrom(bookingSnap);
       final currentSlotRef = _slotRef(booking.slotId);
       final currentSlotSnap = await tx.get(currentSlotRef);
-      final proposedSlotSnap = proposedSlotRef == null
-          ? null
-          : await tx.get(proposedSlotRef);
+      final proposedSlotSnap = proposedSlotRef == null ? null : await tx.get(proposedSlotRef);
       if (!currentSlotSnap.exists) {
         throw StateError('The appointment could not be found.');
       }
 
-      if (booking.status != BookingStatus.pending &&
-          booking.status != BookingStatus.confirmed) {
+      if (booking.status != BookingStatus.pending && booking.status != BookingStatus.confirmed) {
         throw StateError('This booking cannot be changed right now.');
       }
-      if (requesterId != booking.studentId &&
-          requesterId != booking.instructorId) {
-        throw StateError(
-          'Only the student or instructor can request a change.',
-        );
+      if (requesterId != booking.studentId && requesterId != booking.instructorId) {
+        throw StateError('Only the student or instructor can request a change.');
       }
       final currentSlot = _slotFrom(currentSlotSnap);
       if (!isBeforeBookingChangeCutoff(currentSlot.start)) {
-        throw StateError(
-          'Changes must be requested at least 3 hours before the appointment.',
-        );
+        throw StateError('Changes must be requested at least 3 hours before the appointment.');
       }
 
       Slot? proposedSlot;
       if (proposedSlotId != null) {
         if (proposedSlotSnap == null || !proposedSlotSnap.exists) {
-          throw SlotUnavailableException(
-            'That instructor time is no longer available.',
-          );
+          throw SlotUnavailableException('That instructor time is no longer available.');
         }
         proposedSlot = _slotFrom(proposedSlotSnap);
         if (proposedSlot.instructorId != booking.instructorId ||
             proposedSlot.isLocked ||
             !isBeforeBookingChangeCutoff(proposedSlot.start)) {
-          throw SlotUnavailableException(
-            'That instructor time is no longer available.',
-          );
+          throw SlotUnavailableException('That instructor time is no longer available.');
         }
         tx.update(proposedSlotRef!, {'isLocked': true, 'inQueue': false});
       }
@@ -619,8 +596,7 @@ class FirebaseBookingRepository implements BookingRepository {
       if (booking.status != BookingStatus.changeRequested) {
         throw StateError('There is no pending booking change to review.');
       }
-      if ((reviewerId != booking.studentId &&
-              reviewerId != booking.instructorId) ||
+      if ((reviewerId != booking.studentId && reviewerId != booking.instructorId) ||
           reviewerId == booking.changeRequestedBy) {
         throw StateError('Only the other participant can review this request.');
       }
@@ -629,20 +605,15 @@ class FirebaseBookingRepository implements BookingRepository {
       final proposedSlotRef = booking.proposedSlotId == null
           ? null
           : _slotRef(booking.proposedSlotId!);
-      final proposedSlotSnap = proposedSlotRef == null
-          ? null
-          : await tx.get(proposedSlotRef);
+      final proposedSlotSnap = proposedSlotRef == null ? null : await tx.get(proposedSlotRef);
       if (booking.proposedSlotId != null &&
           (proposedSlotSnap == null || !proposedSlotSnap.exists)) {
         throw StateError('The proposed appointment slot could not be found.');
       }
-      final proposedSlot = proposedSlotSnap == null
-          ? null
-          : _slotFrom(proposedSlotSnap);
+      final proposedSlot = proposedSlotSnap == null ? null : _slotFrom(proposedSlotSnap);
       if (approve &&
           (!isBeforeBookingChangeCutoff(currentSlot.start) ||
-              (proposedSlot != null &&
-                  !isBeforeBookingChangeCutoff(proposedSlot.start)))) {
+              (proposedSlot != null && !isBeforeBookingChangeCutoff(proposedSlot.start)))) {
         throw StateError(
           'The request can only be approved at least 3 hours before the appointment.',
         );
@@ -678,15 +649,9 @@ class FirebaseBookingRepository implements BookingRepository {
       tx.update(bookingRef, update);
       tx.set(
         _newNotifRef(),
-        _notif(
-          requesterId,
-          '${_name(reviewerId)} $response your $action request.',
-        ),
+        _notif(requesterId, '${_name(reviewerId)} $response your $action request.'),
       );
-      tx.set(
-        _newNotifRef(),
-        _notif(reviewerId, 'You $response the $action request.'),
-      );
+      tx.set(_newNotifRef(), _notif(reviewerId, 'You $response the $action request.'));
     });
   }
 
@@ -724,10 +689,7 @@ class FirebaseBookingRepository implements BookingRepository {
   }
 
   @override
-  Future<void> reviewCancellation(
-    String bookingId, {
-    required bool approve,
-  }) async {
+  Future<void> reviewCancellation(String bookingId, {required bool approve}) async {
     final b = _booking(bookingId);
     if (b.status != BookingStatus.cancelRequested) return;
     final slot = slotById(b.slotId)!;
@@ -780,10 +742,7 @@ class FirebaseBookingRepository implements BookingRepository {
       ..update(_slotRef(b.slotId), {'inQueue': false})
       ..set(
         _newNotifRef(),
-        _notif(
-          b.studentId,
-          'Your consultation with ${_name(b.instructorId)} is marked completed.',
-        ),
+        _notif(b.studentId, 'Your consultation with ${_name(b.instructorId)} is marked completed.'),
       );
     await batch.commit();
   }
@@ -793,12 +752,7 @@ class FirebaseBookingRepository implements BookingRepository {
   @override
   List<Slot> queueFor(String instructorId, DateTime day) {
     final list = _slots
-        .where(
-          (s) =>
-              s.instructorId == instructorId &&
-              s.inQueue &&
-              sameDay(s.start, day),
-        )
+        .where((s) => s.instructorId == instructorId && s.inQueue && sameDay(s.start, day))
         .toList();
     list.sort((a, b) => a.start.compareTo(b.start));
     return list;
@@ -829,9 +783,7 @@ class FirebaseBookingRepository implements BookingRepository {
 
   @override
   Future<void> markAllRead(String userId) async {
-    final unread = _notifications
-        .where((n) => n.userId == userId && !n.read)
-        .toList();
+    final unread = _notifications.where((n) => n.userId == userId && !n.read).toList();
     if (unread.isEmpty) return;
     final batch = _db.batch();
     for (final n in unread) {
@@ -898,9 +850,7 @@ class FirebaseBookingRepository implements BookingRepository {
       final data = Map<String, dynamic>.from(u);
       if (u['role'] == 'instructor') {
         data['availabilitySchedules'] = {
-          for (final schedule in InstructorAvailability.defaults(
-            u['id'] as String,
-          ))
+          for (final schedule in InstructorAvailability.defaults(u['id'] as String))
             '${schedule.weekday}': {
               'isAvailable': schedule.isAvailable,
               'startMinute': schedule.startMinute,
@@ -918,9 +868,7 @@ class FirebaseBookingRepository implements BookingRepository {
     for (final instId in instructorIds) {
       for (var dayOffset = 1; dayOffset <= 28; dayOffset++) {
         final day = DateTime(today.year, today.month, today.day + dayOffset);
-        final schedule = InstructorAvailability.defaults(
-          instId,
-        )[day.weekday - 1];
+        final schedule = InstructorAvailability.defaults(instId)[day.weekday - 1];
         if (!schedule.isAvailable) continue;
 
         for (
@@ -928,13 +876,7 @@ class FirebaseBookingRepository implements BookingRepository {
           minute + schedule.slotMinutes <= schedule.endMinute;
           minute += schedule.slotMinutes
         ) {
-          final start = DateTime(
-            day.year,
-            day.month,
-            day.day,
-            minute ~/ 60,
-            minute % 60,
-          );
+          final start = DateTime(day.year, day.month, day.day, minute ~/ 60, minute % 60);
           final end = start.add(Duration(minutes: schedule.slotMinutes));
 
           final slotId = 'slot_${instId}_${dayOffset}_$minute';

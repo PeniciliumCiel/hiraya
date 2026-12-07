@@ -58,7 +58,10 @@ abstract class BookingRepository {
   Future<void> updateSlot(String slotId, DateTime start, DateTime end);
   Future<void> removeSlot(String slotId);
   List<InstructorAvailability> availabilityFor(String instructorId);
-  Future<void> saveAvailability(InstructorAvailability availability);
+
+  /// Saves a weekday's schedule and publishes its next four weeks of slots as
+  /// one operation. Returns the number of existing booked slots kept.
+  Future<int> saveAvailability(InstructorAvailability availability);
 
   // --- Bookings ---
   List<Booking> bookingsForStudent(String studentId);

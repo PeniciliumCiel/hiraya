@@ -162,93 +162,24 @@ class OfficeHoursScreen extends StatelessWidget {
     BuildContext context,
     InstructorAvailability current,
   ) async {
-    final updated = await showDialog<InstructorAvailability>(
+    final state = context.read<AppState>();
+    final result = await showDialog<({bool isAvailable, int bookedCount})>(
       context: context,
-      builder: (_) => _AvailabilityDialog(schedule: current),
+      builder: (_) => _AvailabilityDialog(
+        schedule: current,
+        onSave: state.saveAvailability,
+      ),
     );
-    if (updated == null || !context.mounted) return;
-
-    try {
-      final state = context.read<AppState>();
-      final repo = state.repo;
-      final now = DateTime.now();
-      final firstDay = DateTime(now.year, now.month, now.day);
-      final until = firstDay.add(const Duration(days: 28));
-      final daySlots = repo
-          .slotsFor(updated.instructorId)
-          .where(
-            (slot) =>
-                slot.start.weekday == updated.weekday &&
-                !slot.start.isBefore(firstDay) &&
-                slot.start.isBefore(until),
-          )
-          .toList();
-      var bookingConflicts = 0;
-
-      for (final slot in daySlots) {
-        if (slot.isLocked) {
-          bookingConflicts++;
-        } else {
-          await state.removeSlot(slot.id);
-        }
-      }
-
-      if (updated.isAvailable) {
-        for (var offset = 0; offset < 28; offset++) {
-          final day = firstDay.add(Duration(days: offset));
-          if (day.weekday != updated.weekday) continue;
-
-          for (
-            var minute = updated.startMinute;
-            minute + updated.slotMinutes <= updated.endMinute;
-            minute += updated.slotMinutes
-          ) {
-            final start = DateTime(
-              day.year,
-              day.month,
-              day.day,
-              minute ~/ 60,
-              minute % 60,
-            );
-            if (!start.isAfter(now)) continue;
-            final end = start.add(Duration(minutes: updated.slotMinutes));
-            final overlapsExisting = repo
-                .slotsFor(updated.instructorId)
-                .any(
-                  (slot) =>
-                      slot.isLocked &&
-                      slot.start.isBefore(end) &&
-                      start.isBefore(slot.end),
-                );
-            if (overlapsExisting) continue;
-            await state.addSlot(start, end);
-          }
-        }
-      }
-
-      await state.saveAvailability(updated);
-      if (context.mounted) {
-        final message = updated.isAvailable
-            ? 'Weekly hours saved for the next 4 weeks.'
-            : 'Day marked unavailable for the next 4 weeks.';
-        _showMessage(
-          context,
-          bookingConflicts == 0
-              ? message
-              : '$message $bookingConflicts booked slot(s) were kept.',
-        );
-      }
-    } on SlotUnavailableException catch (error) {
-      if (context.mounted) _showMessage(context, error.message);
-    } on FirebaseException catch (error) {
-      if (context.mounted) {
-        _showMessage(context, 'Could not update availability: $error');
-      }
-    } on StateError catch (error) {
-      if (context.mounted) {
-        _showMessage(context, 'Could not update availability: $error');
-      }
-    }
+    if (result == null || !context.mounted) return;
+    final message = result.isAvailable
+        ? 'Weekly hours saved for the next 4 weeks.'
+        : 'Day marked unavailable for the next 4 weeks.';
+    _showMessage(
+      context,
+      result.bookedCount == 0
+          ? message
+          : '$message ${result.bookedCount} booked slot(s) were kept.',
+    );
   }
 
   Future<void> _remove(BuildContext context, String slotId) async {
@@ -791,9 +722,10 @@ class _AvailabilityDay extends StatelessWidget {
 }
 
 class _AvailabilityDialog extends StatefulWidget {
-  const _AvailabilityDialog({required this.schedule});
+  const _AvailabilityDialog({required this.schedule, required this.onSave});
 
   final InstructorAvailability schedule;
+  final Future<int> Function(InstructorAvailability) onSave;
 
   @override
   State<_AvailabilityDialog> createState() => _AvailabilityDialogState();
@@ -803,6 +735,8 @@ class _AvailabilityDialogState extends State<_AvailabilityDialog> {
   late bool _isAvailable;
   late TimeOfDay _start;
   late TimeOfDay _end;
+  bool _isSaving = false;
+  String? _error;
 
   static const _days = [
     'Monday',
@@ -824,6 +758,7 @@ class _AvailabilityDialogState extends State<_AvailabilityDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
     title: Text('${_days[widget.schedule.weekday - 1]} hours'),
     content: Column(
       mainAxisSize: MainAxisSize.min,
@@ -833,7 +768,9 @@ class _AvailabilityDialogState extends State<_AvailabilityDialog> {
           contentPadding: EdgeInsets.zero,
           title: const Text('Available for bookings'),
           value: _isAvailable,
-          onChanged: (value) => setState(() => _isAvailable = value),
+          onChanged: _isSaving
+              ? null
+              : (value) => setState(() => _isAvailable = value),
         ),
         const SizedBox(height: 8),
         Text(
@@ -845,7 +782,7 @@ class _AvailabilityDialogState extends State<_AvailabilityDialog> {
           children: [
             Expanded(
               child: OutlinedButton(
-                onPressed: () => _pickTime(isStart: true),
+                onPressed: _isSaving ? null : () => _pickTime(isStart: true),
                 child: Text('From ${_start.format(context)}'),
               ),
             ),
@@ -855,18 +792,29 @@ class _AvailabilityDialogState extends State<_AvailabilityDialog> {
         SizedBox(
           width: double.infinity,
           child: OutlinedButton(
-            onPressed: () => _pickTime(isStart: false),
+            onPressed: _isSaving ? null : () => _pickTime(isStart: false),
             child: Text('Until ${_end.format(context)}'),
           ),
         ),
+        if (_error case final message?)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Text(
+              message,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ),
       ],
     ),
     actions: [
       TextButton(
-        onPressed: () => Navigator.pop(context),
+        onPressed: _isSaving ? null : () => Navigator.pop(context),
         child: const Text('Cancel'),
       ),
-      FilledButton(onPressed: _save, child: const Text('Save hours')),
+      FilledButton(
+        onPressed: _isSaving ? null : _save,
+        child: Text(_isSaving ? 'Saving…' : 'Save hours'),
+      ),
     ],
   );
 
@@ -885,23 +833,38 @@ class _AvailabilityDialogState extends State<_AvailabilityDialog> {
     });
   }
 
-  void _save() {
+  Future<void> _save() async {
+    if (_isSaving) return;
     final startMinute = _start.hour * 60 + _start.minute;
     final endMinute = _end.hour * 60 + _end.minute;
     if (endMinute <= startMinute) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('End time must be after start time.')),
-      );
+      setState(() => _error = 'End time must be after start time.');
       return;
     }
 
-    Navigator.pop(
-      context,
-      widget.schedule.copyWith(
-        isAvailable: _isAvailable,
-        startMinute: startMinute,
-        endMinute: endMinute,
-      ),
+    final updated = widget.schedule.copyWith(
+      isAvailable: _isAvailable,
+      startMinute: startMinute,
+      endMinute: endMinute,
     );
+    final route = ModalRoute.of(context);
+    setState(() {
+      _isSaving = true;
+      _error = null;
+    });
+    try {
+      final bookedCount = await widget.onSave(updated);
+      if (!mounted || route?.isCurrent != true) return;
+      Navigator.pop(context, (
+        isAvailable: updated.isAvailable,
+        bookedCount: bookedCount,
+      ));
+    } catch (_) {
+      if (!mounted || route?.isActive != true) return;
+      setState(() {
+        _isSaving = false;
+        _error = 'Could not save office hours. Please try again.';
+      });
+    }
   }
 }

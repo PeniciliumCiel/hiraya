@@ -115,7 +115,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> removeSlot(String slotId) => _run(() => repo.removeSlot(slotId));
 
-  Future<void> saveAvailability(InstructorAvailability availability) =>
+  Future<int> saveAvailability(InstructorAvailability availability) =>
       _run(() => repo.saveAvailability(availability));
 
   Future<void> reviewRequest(String bookingId, {required bool approve}) =>

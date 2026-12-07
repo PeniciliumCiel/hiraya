@@ -7,6 +7,7 @@ import '../models/booking.dart';
 import '../models/booking_change_policy.dart';
 import '../models/instructor_availability.dart';
 import '../models/slot.dart';
+import 'availability_publication.dart';
 import 'booking_repository.dart';
 
 /// In-memory implementation with demo data. Resets when the app restarts.
@@ -294,10 +295,25 @@ class InMemoryBookingRepository implements BookingRepository {
       ]);
 
   @override
-  Future<void> saveAvailability(InstructorAvailability availability) async {
+  Future<int> saveAvailability(InstructorAvailability availability) async {
+    final plan = AvailabilityPublication(
+      availability,
+      DateTime.now(),
+    ).plan(_slots);
+    _slots.removeWhere(plan.remove.contains);
+    _slots.addAll([
+      for (final slot in plan.add)
+        Slot(
+          id: _nextId('slot_'),
+          instructorId: availability.instructorId,
+          start: slot.start,
+          end: slot.end,
+        ),
+    ]);
     _availability['${availability.instructorId}_${availability.weekday}'] =
         availability;
     _changes.add(null);
+    return plan.bookedCount;
   }
 
   @override
