@@ -2,12 +2,14 @@
 
 ## Development status
 
-Baseline `c44ebe1`; first implementation commit `4436410` on
-`feature/instructor-cancellation`. This follow-up is a static-review patch.
-Do not mark runtime tests passed based on this document. GitHub Actions did
-not start due to an account billing lock; no analyzer/test/build result was
-produced. Direct cancellation retains the existing more-than-three-hour cutoff
-and a required 10–300 character reason. The lead confirmed instructor-only notes.
+Baseline `c44ebe1`; verified local pre-policy revision `73778bf` on
+`feature/instructor-cancellation` passed all 35 Flutter tests. The revised
+calendar-day cancellation policy and counteroffer implementation need a new
+analyzer run, Flutter tests and Firebase emulator verification. Direct cancellation
+requires two or more Philippine calendar days of notice. Today/tomorrow
+cancellations require both participants to acknowledge an emergency.
+Rescheduling retains the three-hour cutoff and requires a 10–300 character reason.
+The lead confirmed instructor-only notes.
 
 ## Run on an existing Flutter development machine
 
@@ -85,3 +87,14 @@ resets at process restart and cannot prove persistence or Firebase permissions.
   project lead approval. Record booking upload, completion with notes, and
   reopening History after an actual restart. Attach real analyzer/test results
   and demo evidence to the draft PR before marking it ready for review.
+
+
+## Revised booking policy acceptance checks
+
+- Confirm regular instructor cancellation at least two Philippine calendar days out.
+- Confirm today/tomorrow cannot be canceled directly by either role.
+- Initiate an emergency request; verify the original slot stays reserved until the other participant approves. Test decline and self-approval rejection.
+- Reject a regular request that reaches the protected window before approval; decline and submit a fresh emergency request if warranted.
+- Propose a reschedule; verify the original and candidate slots remain reserved. Counter with another time as the recipient; verify the old candidate is released, original retained, and acceptance required from the first proposer.
+- Reject stale approval of a replaced proposal, conflicting slots, and requests after the applicable cutoff.
+- Repeat on Firebase with updated rules in an emulator before deployment. Verify session notes stay instructor-only.

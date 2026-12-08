@@ -242,6 +242,7 @@ class InMemoryBookingRepository implements BookingRepository {
               : status
           ..changeRequestedBy = changeRequestedBy
           ..changeReason = changeReason
+          ..changeEmergency = status == BookingStatus.changeRequested && changeReason != null
           ..statusBeforeChange = status == BookingStatus.changeRequested
               ? BookingStatus.confirmed
               : status;
@@ -478,10 +479,15 @@ class InMemoryBookingRepository implements BookingRepository {
     required String requesterId,
     required String reason,
     String? proposedSlotId,
+    bool emergency = false,
+    String? counterProposalSlotId,
   }) async {
     final b = _booking(bookingId);
-    if (b.status != BookingStatus.pending &&
-        b.status != BookingStatus.confirmed) {
+    final counter = counterProposalSlotId != null;
+    if (counter ? (b.status != BookingStatus.changeRequested ||
+        b.proposedSlotId != counterProposalSlotId || b.changeRequestedBy == requesterId ||
+        proposedSlotId == null || proposedSlotId == counterProposalSlotId)
+        : (b.status != BookingStatus.pending && b.status != BookingStatus.confirmed)) {
       throw StateError('This booking cannot be changed right now.');
     }
     if (requesterId != b.studentId && requesterId != b.instructorId) {
@@ -490,11 +496,15 @@ class InMemoryBookingRepository implements BookingRepository {
     final reasonError = bookingChangeReasonError(reason);
     if (reasonError != null) throw StateError(reasonError);
     final currentSlot = slotById(b.slotId);
-    if (currentSlot == null ||
-        !isBeforeBookingChangeCutoff(currentSlot.start)) {
-      throw StateError(
-        'Changes must be requested at least 3 hours before the appointment.',
-      );
+    if (currentSlot == null || (proposedSlotId == null
+        ? !canRequestCancellation(currentSlot.start, emergency: emergency)
+        : emergency || !isBeforeBookingChangeCutoff(currentSlot.start))) {
+      throw StateError(proposedSlotId == null ? cancellationPolicyMessage :
+        'Rescheduling must be requested more than 3 hours before the appointment.');
+    }
+    final oldProposal = counterProposalSlotId == null ? null : slotById(counterProposalSlotId);
+    if (counter && (oldProposal == null || !oldProposal.isLocked || oldProposal.inQueue)) {
+      throw StateError('The previous proposal is no longer reserved.');
     }
 
     Slot? proposedSlot;
@@ -512,16 +522,18 @@ class InMemoryBookingRepository implements BookingRepository {
       proposedSlot.inQueue = false;
     }
 
-    b.statusBeforeChange = b.status;
+    if (oldProposal != null) _release(oldProposal);
+    if (!counter) b.statusBeforeChange = b.status;
     b.status = BookingStatus.changeRequested;
     b.changeRequestedBy = requesterId;
     b.changeReason = reason.trim();
+    b.changeEmergency = emergency;
     b.proposedSlotId = proposedSlotId;
     final recipientId = requesterId == b.studentId
         ? b.instructorId
         : b.studentId;
     final action = proposedSlot == null
-        ? 'cancel the appointment'
+        ? (emergency ? 'cancel the appointment due to an emergency' : 'cancel the appointment')
         : 'reschedule to ${fmtDateTime(proposedSlot.start)}';
     _notify(
       recipientId,
@@ -538,6 +550,8 @@ class InMemoryBookingRepository implements BookingRepository {
     required String bookingId,
     required String reviewerId,
     required bool approve,
+    String? expectedSlotId,
+    bool verifyProposal = false,
   }) async {
     final b = _booking(bookingId);
     if (b.status != BookingStatus.changeRequested) {
@@ -546,6 +560,9 @@ class InMemoryBookingRepository implements BookingRepository {
     if (reviewerId != b.studentId && reviewerId != b.instructorId ||
         reviewerId == b.changeRequestedBy) {
       throw StateError('Only the other participant can review this request.');
+    }
+    if (verifyProposal && b.proposedSlotId != expectedSlotId) {
+      throw StateError('The proposal has changed. Review the new time first.');
     }
     final currentSlot = slotById(b.slotId);
     if (currentSlot == null) {
@@ -557,13 +574,12 @@ class InMemoryBookingRepository implements BookingRepository {
     if (b.proposedSlotId != null && proposedSlot == null) {
       throw StateError('The proposed appointment slot could not be found.');
     }
-    if (approve &&
-        (!isBeforeBookingChangeCutoff(currentSlot.start) ||
-            (proposedSlot != null &&
-                !isBeforeBookingChangeCutoff(proposedSlot.start)))) {
-      throw StateError(
-        'The request can only be approved at least 3 hours before the appointment.',
-      );
+    if (approve && (proposedSlot == null
+        ? !canRequestCancellation(currentSlot.start, emergency: b.changeEmergency)
+        : !isBeforeBookingChangeCutoff(currentSlot.start) ||
+          !isBeforeBookingChangeCutoff(proposedSlot.start))) {
+      throw StateError(proposedSlot == null ? cancellationPolicyMessage :
+        'Rescheduling requires more than 3 hours before both appointments.');
     }
 
     final requesterId = b.changeRequestedBy!;
@@ -573,6 +589,7 @@ class InMemoryBookingRepository implements BookingRepository {
     if (approve) {
       if (proposedSlot == null) {
         b.status = BookingStatus.canceled;
+        b.cancellationReason = b.changeReason;
         _release(currentSlot);
       } else {
         _release(currentSlot);
@@ -586,6 +603,7 @@ class InMemoryBookingRepository implements BookingRepository {
     }
     b.changeRequestedBy = null;
     b.changeReason = null;
+    b.changeEmergency = false;
     b.proposedSlotId = null;
 
     final response = approve ? 'approved' : 'declined';
@@ -630,6 +648,7 @@ class InMemoryBookingRepository implements BookingRepository {
     final b = _booking(bookingId);
     if (b.status != BookingStatus.cancelRequested) return;
     final slot = slotById(b.slotId)!;
+    if (approve && !canCancelNormally(slot.start)) throw StateError(cancellationPolicyMessage);
     if (approve) {
       b.status = BookingStatus.canceled;
       _release(slot);
@@ -671,8 +690,8 @@ class InMemoryBookingRepository implements BookingRepository {
     if (slot == null || !slot.isLocked || !slot.inQueue || slot.instructorId != b.instructorId) {
       throw StateError('The consultation slot is no longer reserved for this booking.');
     }
-    if (!isBeforeBookingChangeCutoff(slot.start)) {
-      throw StateError('Cancellations must be made more than 3 hours before the appointment.');
+    if (!canCancelNormally(slot.start)) {
+      throw StateError(cancellationPolicyMessage);
     }
     b.status = BookingStatus.canceled;
     b.cancellationReason = normalized;

@@ -64,7 +64,9 @@ service cloud.firestore {
         let oldStatus = before.get('status', '');
         let oldProposed = before.get('proposedSlotId', null);
         return participant(after) && after.instructorId == previous.instructorId
-          && after.status != oldStatus
+          && (after.status != oldStatus || (oldStatus == 'changeRequested'
+            && after.status == 'changeRequested' && after.get('changeRequestedBy', '') != before.get('changeRequestedBy', '')
+            && after.get('proposedSlotId', null) != oldProposed))
           && ((!previous.isLocked
               && next.isLocked
               && ((after.status == 'pending' && oldStatus == '' && after.slotId == id && next.inQueue)
@@ -76,7 +78,8 @@ service cloud.firestore {
                 || (!next.isLocked && !next.inQueue
                   && ((before.get('slotId', '') == id
                       && (after.status in ['rejected', 'canceled'] || after.slotId != id))
-                    || (oldStatus == 'changeRequested' && oldProposed == id && after.slotId != id))))));
+                    || (oldStatus == 'changeRequested' && oldProposed == id && after.slotId != id
+                      && after.get('proposedSlotId', null) != id))))));
       }
       function validTimes(data) {
         return data.start is timestamp && data.end is timestamp && data.end > data.start;
@@ -120,28 +123,58 @@ service cloud.firestore {
       function beforeCutoff(slotId) {
         return get(slot(slotId)).data.start > request.time + duration.value(3, 'h');
       }
+      function regularCancellation(slotId) {
+        let start = get(slot(slotId)).data.start;
+        let today = (request.time + duration.value(8, 'h')).date();
+        return start > request.time
+          && (start + duration.value(8, 'h')).date() >= today + duration.value(48, 'h');
+      }
+      function cancellationAllowed(slotId, emergency) {
+        return get(slot(slotId)).data.start > request.time
+          && (emergency == true || regularCancellation(slotId));
+      }
+      function availableProposal(before, proposed) {
+        return proposed != null && proposed != before.slotId
+          && get(slot(proposed)).data.instructorId == before.instructorId
+          && get(slot(proposed)).data.isLocked == false
+          && beforeCutoff(before.slotId) && beforeCutoff(proposed) && hasLock(proposed, false);
+      }
       function validProposal(before, after, changed) {
         let proposed = after.get('proposedSlotId', null);
+        let emergency = after.get('changeEmergency', false);
         return before.status in ['pending', 'confirmed'] && after.status == 'changeRequested'
-          && changed.hasOnly(['status', 'statusBeforeChange', 'changeRequestedBy', 'changeReason', 'proposedSlotId'])
+          && changed.hasOnly(['status', 'statusBeforeChange', 'changeRequestedBy', 'changeReason', 'proposedSlotId', 'changeEmergency'])
           && after.statusBeforeChange == before.status && after.changeRequestedBy == profileId()
           && after.changeReason is string && after.changeReason.size() >= 10 && after.changeReason.size() <= 300
-          && beforeCutoff(before.slotId)
-          && (proposed == null || (proposed != before.slotId
-            && get(slot(proposed)).data.instructorId == before.instructorId
-            && get(slot(proposed)).data.isLocked == false
-            && beforeCutoff(proposed) && hasLock(proposed, false)));
+          && emergency is bool
+          && ((proposed == null && cancellationAllowed(before.slotId, emergency))
+            || (emergency == false && availableProposal(before, proposed)));
+      }
+      function validCounterProposal(before, after, changed) {
+        let old = before.get('proposedSlotId', null);
+        let proposed = after.get('proposedSlotId', null);
+        return before.status == 'changeRequested' && after.status == 'changeRequested'
+          && before.changeRequestedBy != profileId() && after.changeRequestedBy == profileId()
+          && old != null && proposed != old
+          && changed.hasOnly(['changeRequestedBy', 'changeReason', 'proposedSlotId', 'changeEmergency'])
+          && after.get('changeEmergency', false) == false
+          && after.changeReason is string && after.changeReason.size() >= 10 && after.changeReason.size() <= 300
+          && availableProposal(before, proposed) && released(old);
       }
       function validChangeReview(before, after, changed) {
         let proposed = before.get('proposedSlotId', null);
         return before.status == 'changeRequested' && before.changeRequestedBy != profileId()
-          && changed.hasOnly(['status', 'changeRequestedBy', 'changeReason', 'proposedSlotId', 'slotId'])
+          && changed.hasOnly(['status', 'changeRequestedBy', 'changeReason', 'proposedSlotId', 'slotId', 'changeEmergency', 'cancellationReason'])
           && after.changeRequestedBy == null && after.changeReason == null && after.proposedSlotId == null
+          && after.get('changeEmergency', false) == false
           && ((after.slotId == before.slotId && after.status == before.statusBeforeChange
-                && (proposed == null || released(proposed)))
-            || (beforeCutoff(before.slotId) && released(before.slotId)
-                && ((proposed == null && after.status == 'canceled' && after.slotId == before.slotId)
+                && !changed.hasAny(['cancellationReason']) && (proposed == null || released(proposed)))
+            || (released(before.slotId)
+                && ((proposed == null && after.status == 'canceled' && after.slotId == before.slotId
+                    && cancellationAllowed(before.slotId, before.get('changeEmergency', false))
+                    && after.cancellationReason == before.changeReason)
                   || (proposed != null && after.slotId == proposed && after.status == 'confirmed'
+                    && !changed.hasAny(['cancellationReason']) && beforeCutoff(before.slotId)
                     && beforeCutoff(proposed) && hasLock(proposed, true)))));
       }
       function validInstructorReview(before, after, changed) {
@@ -151,7 +184,7 @@ service cloud.firestore {
             || (before.status == 'confirmed' && after.status == 'completed' && hasLock(before.slotId, false)
                   && !exists(sessionNote(id)) && getAfter(sessionNote(id)).data.text is string)
             || (before.status == 'cancelRequested' && (after.status == before.statusBeforeCancel
-                  || (after.status == 'canceled' && released(before.slotId)))));
+                  || (after.status == 'canceled' && regularCancellation(before.slotId) && released(before.slotId)))));
       }
       function validDirectCancellation(before, after, changed) {
         return ownsInstructor(before.instructorId)
@@ -159,7 +192,7 @@ service cloud.firestore {
           && changed.hasOnly(['status', 'cancellationReason'])
           && after.cancellationReason is string
           && after.cancellationReason.size() >= 10 && after.cancellationReason.size() <= 300
-          && beforeCutoff(before.slotId)
+          && regularCancellation(before.slotId)
           && get(slot(before.slotId)).data.bookingId == id
           && get(slot(before.slotId)).data.isLocked == true
           && get(slot(before.slotId)).data.inQueue == true
@@ -171,6 +204,7 @@ service cloud.firestore {
         && (validInstructorReview(resource.data, request.resource.data, request.resource.data.diff(resource.data).affectedKeys())
           || validDirectCancellation(resource.data, request.resource.data, request.resource.data.diff(resource.data).affectedKeys())
           || validProposal(resource.data, request.resource.data, request.resource.data.diff(resource.data).affectedKeys())
+          || validCounterProposal(resource.data, request.resource.data, request.resource.data.diff(resource.data).affectedKeys())
           || validChangeReview(resource.data, request.resource.data, request.resource.data.diff(resource.data).affectedKeys()));
     }
 
@@ -193,7 +227,10 @@ service cloud.firestore {
         let ref = booking(data.bookingId);
         let after = getAfter(ref).data;
         return participant(after) && data.userId in [after.studentId, after.instructorId]
-          && (!exists(ref) || get(ref).data.status != after.status);
+          && (!exists(ref) || get(ref).data.status != after.status
+            || (after.status == 'changeRequested'
+              && get(ref).data.get('changeRequestedBy', '') != after.get('changeRequestedBy', '')
+              && get(ref).data.get('proposedSlotId', null) != after.get('proposedSlotId', null)));
       }
       allow read: if active() && resource.data.userId == profileId();
       allow create: if active()

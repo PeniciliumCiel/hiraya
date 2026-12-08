@@ -71,6 +71,7 @@ class Booking {
 
   String? changeRequestedBy;
   String? changeReason;
+  bool changeEmergency = false;
   String? proposedSlotId;
   BookingStatus statusBeforeChange = BookingStatus.confirmed;
 

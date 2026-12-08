@@ -10,11 +10,15 @@ import '../../state/app_state.dart';
 
 Future<void> showBookingChangeDialog(
   BuildContext context,
-  Booking booking,
-) async {
+  Booking booking, {
+  bool cancellationOnly = false,
+  bool counter = false,
+}) async {
+  final oldProposalId = counter ? booking.proposedSlotId : null;
+  if (counter && oldProposalId == null) return;
   final request = await showDialog<_BookingChangeRequest>(
     context: context,
-    builder: (_) => _BookingChangeDialog(booking: booking),
+    builder: (_) => _BookingChangeDialog(booking: booking, cancellationOnly: cancellationOnly, counter: counter),
   );
   if (request == null || !context.mounted) return;
 
@@ -24,6 +28,8 @@ Future<void> showBookingChangeDialog(
       bookingId: booking.id,
       reason: request.reason,
       proposedSlotId: request.proposedSlotId,
+      emergency: request.emergency,
+      counterProposalSlotId: oldProposalId,
     );
     if (context.mounted) {
       messenger.showSnackBar(
@@ -63,6 +69,8 @@ Future<void> reviewBookingChangeWithFeedback(
     await context.read<AppState>().reviewBookingChange(
       booking.id,
       approve: approve,
+      expectedSlotId: booking.proposedSlotId,
+      verifyProposal: true,
     );
     if (context.mounted) {
       messenger.showSnackBar(
@@ -100,16 +108,20 @@ class _BookingChangeRequest {
   const _BookingChangeRequest({
     required this.reason,
     required this.proposedSlotId,
+    required this.emergency,
   });
 
   final String reason;
   final String? proposedSlotId;
+  final bool emergency;
 }
 
 class _BookingChangeDialog extends StatefulWidget {
-  const _BookingChangeDialog({required this.booking});
+  const _BookingChangeDialog({required this.booking, required this.cancellationOnly, required this.counter});
 
   final Booking booking;
+  final bool cancellationOnly;
+  final bool counter;
 
   @override
   State<_BookingChangeDialog> createState() => _BookingChangeDialogState();
@@ -118,8 +130,16 @@ class _BookingChangeDialog extends StatefulWidget {
 class _BookingChangeDialogState extends State<_BookingChangeDialog> {
   final _formKey = GlobalKey<FormState>();
   final _reasonController = TextEditingController();
-  bool _cancelInstead = false;
+  late bool _cancelInstead;
+  bool _emergencyAcknowledged = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _cancelInstead = widget.cancellationOnly;
+  }
   String? _proposedSlotId;
+  String? _selectedDate;
 
   @override
   void dispose() {
@@ -131,22 +151,29 @@ class _BookingChangeDialogState extends State<_BookingChangeDialog> {
   Widget build(BuildContext context) {
     final state = context.read<AppState>();
     final currentSlot = state.repo.slotById(widget.booking.slotId);
-    final canRequest =
-        currentSlot != null && isBeforeBookingChangeCutoff(currentSlot.start);
+    final canReschedule = currentSlot != null && isBeforeBookingChangeCutoff(currentSlot.start);
+    final isFuture = currentSlot != null && currentSlot.start.isAfter(DateTime.now());
+    final emergencyOnly = currentSlot != null && !canCancelNormally(currentSlot.start);
+    final canRequest = _cancelInstead
+        ? isFuture && (!emergencyOnly || _emergencyAcknowledged)
+        : canReschedule;
     final availableSlots = state.repo
         .slotsFor(widget.booking.instructorId, onlyAvailable: true)
-        .where((slot) => isBeforeBookingChangeCutoff(slot.start))
+        .where((slot) => isBeforeBookingChangeCutoff(slot.start) && slot.id != widget.booking.slotId)
         .toList();
-    if (_proposedSlotId != null &&
-        !availableSlots.any((slot) => slot.id == _proposedSlotId)) {
+    final dates = availableSlots.map((slot) => fmtDate(slot.start)).toSet().toList();
+    if (!dates.contains(_selectedDate)) {
+      _selectedDate = dates.firstOrNull;
       _proposedSlotId = null;
     }
-    if (_proposedSlotId == null && availableSlots.isNotEmpty) {
-      _proposedSlotId = availableSlots.first.id;
+    final daySlots = availableSlots.where((slot) => fmtDate(slot.start) == _selectedDate).toList();
+    if (_proposedSlotId != null &&
+        !daySlots.any((slot) => slot.id == _proposedSlotId)) {
+      _proposedSlotId = null;
     }
 
     return AlertDialog(
-      title: const Text('Request a booking change'),
+      title: Text(widget.counter ? 'Suggest another time' : widget.cancellationOnly ? 'Request cancellation' : 'Manage appointment'),
       content: SizedBox(
         width: 440,
         child: Form(
@@ -156,64 +183,92 @@ class _BookingChangeDialogState extends State<_BookingChangeDialog> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Choose to cancel or suggest another time. The other person '
-                  'must approve before anything changes.',
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'Requests and approvals are available until 3 hours before '
-                  'the current appointment.',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-                SegmentedButton<bool>(
-                  segments: const [
-                    ButtonSegment(
-                      value: false,
-                      label: Text('Reschedule'),
-                      icon: Icon(Icons.edit_calendar),
+                if (currentSlot != null)
+                  Card(
+                    margin: EdgeInsets.zero,
+                    child: ListTile(
+                      leading: const Icon(Icons.event_available),
+                      title: const Text('Current appointment'),
+                      subtitle: Text('${fmtDate(currentSlot.start)} · ${fmtRange(currentSlot.start, currentSlot.end)}'),
                     ),
-                    ButtonSegment(
-                      value: true,
-                      label: Text('Cancel'),
-                      icon: Icon(Icons.event_busy),
+                  ),
+                const SizedBox(height: 12),
+                const Text('Your original time stays reserved until the other participant accepts.'),
+                const SizedBox(height: 12),
+                if (!widget.counter && !widget.cancellationOnly)
+                  SegmentedButton<bool>(
+                    segments: const [
+                      ButtonSegment(value: false, label: Text('Reschedule'), icon: Icon(Icons.edit_calendar)),
+                      ButtonSegment(value: true, label: Text('Cancel'), icon: Icon(Icons.event_busy)),
+                    ],
+                    selected: {_cancelInstead},
+                    onSelectionChanged: isFuture
+                        ? (selection) => setState(() => _cancelInstead = selection.first)
+                        : null,
+                  ),
+                const SizedBox(height: 12),
+                if (_cancelInstead) ...[
+                  Text(emergencyOnly ? 'Emergency cancellation only' : 'Cancellation request',
+                    style: Theme.of(context).textTheme.titleMedium),
+                  const SizedBox(height: 4),
+                  Text(emergencyOnly ? cancellationPolicyMessage : 'The other participant must approve your request.'),
+                  if (emergencyOnly && isFuture)
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('I acknowledge this is an emergency'),
+                      subtitle: const Text('The other participant must also acknowledge and approve.'),
+                      value: _emergencyAcknowledged,
+                      onChanged: (value) => setState(() => _emergencyAcknowledged = value ?? false),
                     ),
-                  ],
-                  selected: {_cancelInstead},
-                  onSelectionChanged: canRequest
-                      ? (selection) =>
-                            setState(() => _cancelInstead = selection.first)
-                      : null,
-                ),
-                if (!_cancelInstead)
+                ] else ...[
+                  Text('Choose a time that works for you', style: Theme.of(context).textTheme.titleMedium),
+                  const Text('The other participant must accept this exact time. Rescheduling requires more than 3 hours before both appointments.'),
+                  const SizedBox(height: 12),
+                ],
+                if (!_cancelInstead) ...[
                   DropdownButtonFormField<String>(
-                    key: ValueKey(_proposedSlotId),
+                    key: ValueKey('date-$_selectedDate'),
+                    initialValue: _selectedDate,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Choose a date', prefixIcon: Icon(Icons.calendar_today)),
+                    items: [for (final date in dates) DropdownMenuItem(value: date, child: Text(date))],
+                    onChanged: canReschedule && dates.isNotEmpty ? (date) => setState(() {
+                      _selectedDate = date;
+                      _proposedSlotId = null;
+                    }) : null,
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    key: ValueKey('time-$_selectedDate-$_proposedSlotId'),
                     initialValue:
-                        availableSlots.any((slot) => slot.id == _proposedSlotId)
+                        daySlots.any((slot) => slot.id == _proposedSlotId)
                         ? _proposedSlotId
                         : null,
                     isExpanded: true,
                     menuMaxHeight: 420,
                     decoration: const InputDecoration(
-                      labelText: 'Proposed instructor time',
+                      labelText: 'Choose an available time',
+                      prefixIcon: Icon(Icons.schedule),
                     ),
                     items: [
-                      for (final slot in availableSlots)
+                      for (final slot in daySlots)
                         DropdownMenuItem(
                           value: slot.id,
                           child: Text(
-                            '${fmtDate(slot.start)} · ${fmtRange(slot.start, slot.end)}',
+                            fmtRange(slot.start, slot.end),
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
                     ],
-                    onChanged: canRequest && availableSlots.isNotEmpty
+                    onChanged: canRequest && daySlots.isNotEmpty
                         ? (value) => setState(() => _proposedSlotId = value)
                         : null,
                     validator: (value) => !_cancelInstead && value == null
                         ? 'Choose an open instructor time.'
                         : null,
                   ),
+                ],
+                const SizedBox(height: 12),
                 TextFormField(
                   controller: _reasonController,
                   maxLength: 300,
@@ -226,20 +281,12 @@ class _BookingChangeDialogState extends State<_BookingChangeDialog> {
                   ),
                   validator: (value) => bookingChangeReasonError(value ?? ''),
                 ),
-                if (!canRequest)
-                  const Padding(
-                    padding: EdgeInsets.only(top: 8),
-                    child: Text(
-                      'This appointment is within the 3-hour cutoff. Changes are no longer available.',
-                    ),
-                  )
+                if (!isFuture)
+                  const Text('This appointment has already started.')
+                else if (!_cancelInstead && !canReschedule)
+                  const Text('Rescheduling is closed within 3 hours of the appointment.')
                 else if (!_cancelInstead && availableSlots.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.only(top: 8),
-                    child: Text(
-                      'There are no open instructor times at least 3 hours from now. You can still request cancellation.',
-                    ),
-                  ),
+                  const Text('No eligible instructor times are currently available.'),
               ],
             ),
           ),
@@ -251,7 +298,7 @@ class _BookingChangeDialogState extends State<_BookingChangeDialog> {
           child: const Text('Back'),
         ),
         FilledButton(
-          onPressed: canRequest
+          onPressed: canRequest && (_cancelInstead || _proposedSlotId != null)
               ? () {
                   if (!_formKey.currentState!.validate()) return;
                   Navigator.pop(
@@ -259,13 +306,74 @@ class _BookingChangeDialogState extends State<_BookingChangeDialog> {
                     _BookingChangeRequest(
                       reason: _reasonController.text.trim(),
                       proposedSlotId: _cancelInstead ? null : _proposedSlotId,
+                      emergency: _cancelInstead && emergencyOnly && _emergencyAcknowledged,
                     ),
                   );
                 }
               : null,
-          child: const Text('Send for approval'),
+          child: Text(widget.counter ? 'Send counteroffer' : _cancelInstead && emergencyOnly ? 'Request emergency cancellation' : 'Send for approval'),
         ),
       ],
     );
   }
+}
+
+/// A shared, role-neutral review panel makes the held and proposed times clear.
+class BookingChangeSummary extends StatelessWidget {
+  const BookingChangeSummary({super.key, required this.booking});
+  final Booking booking;
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.watch<AppState>();
+    final repo = state.repo;
+    final current = repo.slotById(booking.slotId);
+    final proposed = booking.proposedSlotId == null ? null : repo.slotById(booking.proposedSlotId!);
+    final outgoing = booking.changeRequestedBy == state.me.id;
+    final requester = repo.userById(booking.changeRequestedBy ?? '');
+    final theme = Theme.of(context);
+    final title = booking.changeIsCancellation
+        ? (booking.changeEmergency ? 'Emergency cancellation request' : 'Cancellation request')
+        : 'Reschedule proposal';
+    return Container(
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            Icon(booking.changeIsCancellation ? Icons.event_busy : Icons.edit_calendar, size: 20),
+            const SizedBox(width: 8),
+            Expanded(child: Text(title, style: theme.textTheme.titleSmall)),
+          ]),
+          const SizedBox(height: 8),
+          Text(outgoing ? 'Awaiting the other participant' : 'Your response is required', style: theme.textTheme.labelLarge),
+          if (current != null) Text('Current: ${fmtDate(current.start)} · ${fmtRange(current.start, current.end)}'),
+          if (proposed != null) Text('Proposed: ${fmtDate(proposed.start)} · ${fmtRange(proposed.start, proposed.end)}', style: theme.textTheme.titleSmall),
+          const SizedBox(height: 8),
+          Text('Reason from ${requester?.name ?? 'participant'}: ${booking.changeReason ?? 'Not provided'}'),
+          const SizedBox(height: 6),
+          Text(booking.changeEmergency
+              ? 'Approving acknowledges the emergency and cancels the appointment. Until then, the original time stays reserved.'
+              : 'The original appointment stays reserved until both participants agree.', style: theme.textTheme.bodySmall),
+          if (!outgoing && !canApproveBookingChange(booking, state))
+            const Text('Approval is no longer available. Decline to retain the original booking.'),
+        ],
+      ),
+    );
+  }
+}
+
+bool canApproveBookingChange(Booking booking, AppState state) {
+  final current = state.repo.slotById(booking.slotId);
+  if (current == null) return false;
+  if (booking.changeIsCancellation) {
+    return canRequestCancellation(current.start, emergency: booking.changeEmergency);
+  }
+  final proposed = booking.proposedSlotId == null ? null : state.repo.slotById(booking.proposedSlotId!);
+  return proposed != null && isBeforeBookingChangeCutoff(current.start) && isBeforeBookingChangeCutoff(proposed.start);
 }

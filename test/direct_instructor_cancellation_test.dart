@@ -9,6 +9,7 @@ import 'package:hiraya/state/app_state.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hiraya/data/in_memory_booking_repository.dart';
 import 'package:hiraya/models/booking.dart';
+import 'package:hiraya/models/booking_change_policy.dart';
 import 'package:hiraya/models/slot.dart';
 
 void main() {
@@ -20,7 +21,7 @@ void main() {
   setUp(() async {
     repo = InMemoryBookingRepository();
     slot = repo.slotsFor('i1', onlyAvailable: true).firstWhere(
-      (s) => s.start.isAfter(DateTime.now().add(const Duration(hours: 4))),
+      (s) => canCancelNormally(s.start),
     );
     booking = await repo.book(studentId: 's1', slotId: slot.id, topic: 'Test consultation');
     await repo.reviewRequest(booking.id, approve: true);

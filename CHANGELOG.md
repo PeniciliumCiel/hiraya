@@ -16,3 +16,5 @@
 - Students can approve or decline instructor-proposed cancellations from My bookings.
 - Verified students can approve or decline a professor's proposed reschedule.
 - Added student booking action widget tests and repository workflow coverage.
+
+- Revised cancellation policy to Philippine calendar days, added mutual emergency cancellation and reschedule counteroffers, refreshed booking-change panels, and added regression checks. Runtime verification pending.

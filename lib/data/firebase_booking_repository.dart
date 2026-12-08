@@ -268,6 +268,7 @@ class FirebaseBookingRepository implements BookingRepository {
       ..cancellationReason = m['cancellationReason'] as String?
       ..changeRequestedBy = m['changeRequestedBy'] as String?
       ..changeReason = m['changeReason'] as String?
+      ..changeEmergency = m['changeEmergency'] == true
       ..proposedSlotId = m['proposedSlotId'] as String?
       ..statusBeforeChange = _status(m['statusBeforeChange'], BookingStatus.confirmed);
   }
@@ -691,6 +692,8 @@ class FirebaseBookingRepository implements BookingRepository {
     required String requesterId,
     required String reason,
     String? proposedSlotId,
+    bool emergency = false,
+    String? counterProposalSlotId,
   }) async {
     final bookingRef = _bookingRef(bookingId);
     final proposedSlotRef = proposedSlotId == null ? null : _slotRef(proposedSlotId);
@@ -710,15 +713,28 @@ class FirebaseBookingRepository implements BookingRepository {
         throw StateError('The appointment could not be found.');
       }
 
-      if (booking.status != BookingStatus.pending && booking.status != BookingStatus.confirmed) {
+      final counter = counterProposalSlotId != null;
+      if (counter ? (booking.status != BookingStatus.changeRequested ||
+          booking.proposedSlotId != counterProposalSlotId || booking.changeRequestedBy == requesterId ||
+          proposedSlotId == null || proposedSlotId == counterProposalSlotId)
+          : (booking.status != BookingStatus.pending && booking.status != BookingStatus.confirmed)) {
         throw StateError('This booking cannot be changed right now.');
       }
       if (requesterId != booking.studentId && requesterId != booking.instructorId) {
         throw StateError('Only the student or instructor can request a change.');
       }
       final currentSlot = _slotFrom(currentSlotSnap);
-      if (!isBeforeBookingChangeCutoff(currentSlot.start)) {
-        throw StateError('Changes must be requested at least 3 hours before the appointment.');
+      if (proposedSlotId == null
+          ? !canRequestCancellation(currentSlot.start, emergency: emergency)
+          : emergency || !isBeforeBookingChangeCutoff(currentSlot.start)) {
+        throw StateError(proposedSlotId == null ? cancellationPolicyMessage :
+          'Rescheduling must be requested more than 3 hours before the appointment.');
+      }
+      final oldProposalRef = counterProposalSlotId == null ? null : _slotRef(counterProposalSlotId);
+      final oldProposal = oldProposalRef == null ? null : (await tx.get(oldProposalRef)).data();
+      if (counter && (oldProposal == null || oldProposal['bookingId'] != bookingId ||
+          oldProposal['isLocked'] != true || oldProposal['inQueue'] != false)) {
+        throw StateError('The previous proposal is no longer reserved.');
       }
 
       Slot? proposedSlot;
@@ -735,18 +751,20 @@ class FirebaseBookingRepository implements BookingRepository {
         tx.update(proposedSlotRef!, {'isLocked': true, 'inQueue': false, 'bookingId': bookingId});
       }
 
+      if (oldProposalRef != null) tx.update(oldProposalRef, _freed(bookingId));
       final recipientId = requesterId == booking.studentId
           ? booking.instructorId
           : booking.studentId;
       final action = proposedSlot == null
-          ? 'cancel the appointment'
+          ? (emergency ? 'cancel the appointment due to an emergency' : 'cancel the appointment')
           : 'reschedule to ${fmtDateTime(proposedSlot.start)}';
       final normalizedReason = reason.trim();
       tx.update(bookingRef, {
-        'statusBeforeChange': booking.status.name,
+        'statusBeforeChange': (counter ? booking.statusBeforeChange : booking.status).name,
         'status': BookingStatus.changeRequested.name,
         'changeRequestedBy': requesterId,
         'changeReason': normalizedReason,
+        'changeEmergency': emergency,
         'proposedSlotId': proposedSlotId,
       });
       tx.set(
@@ -773,6 +791,8 @@ class FirebaseBookingRepository implements BookingRepository {
     required String bookingId,
     required String reviewerId,
     required bool approve,
+    String? expectedSlotId,
+    bool verifyProposal = false,
   }) async {
     final bookingRef = _bookingRef(bookingId);
 
@@ -795,6 +815,9 @@ class FirebaseBookingRepository implements BookingRepository {
         throw StateError('Only the other participant can review this request.');
       }
 
+      if (verifyProposal && booking.proposedSlotId != expectedSlotId) {
+        throw StateError('The proposal has changed. Review the new time first.');
+      }
       final currentSlot = _slotFrom(currentSlotSnap);
       final proposedSlotRef = booking.proposedSlotId == null
           ? null
@@ -805,12 +828,12 @@ class FirebaseBookingRepository implements BookingRepository {
         throw StateError('The proposed appointment slot could not be found.');
       }
       final proposedSlot = proposedSlotSnap == null ? null : _slotFrom(proposedSlotSnap);
-      if (approve &&
-          (!isBeforeBookingChangeCutoff(currentSlot.start) ||
-              (proposedSlot != null && !isBeforeBookingChangeCutoff(proposedSlot.start)))) {
-        throw StateError(
-          'The request can only be approved at least 3 hours before the appointment.',
-        );
+      if (approve && (proposedSlot == null
+          ? !canRequestCancellation(currentSlot.start, emergency: booking.changeEmergency)
+          : !isBeforeBookingChangeCutoff(currentSlot.start) ||
+            !isBeforeBookingChangeCutoff(proposedSlot.start))) {
+        throw StateError(proposedSlot == null ? cancellationPolicyMessage :
+          'Rescheduling requires more than 3 hours before both appointments.');
       }
 
       final requesterId = booking.changeRequestedBy!;
@@ -821,11 +844,13 @@ class FirebaseBookingRepository implements BookingRepository {
       final update = <String, Object?>{
         'changeRequestedBy': null,
         'changeReason': null,
+        'changeEmergency': false,
         'proposedSlotId': null,
       };
       if (approve) {
         if (proposedSlot == null) {
           update['status'] = BookingStatus.canceled.name;
+          update['cancellationReason'] = booking.changeReason;
           tx.update(currentSlotRef, _freed(bookingId));
         } else {
           update
@@ -889,6 +914,7 @@ class FirebaseBookingRepository implements BookingRepository {
     final b = _booking(bookingId);
     if (b.status != BookingStatus.cancelRequested) return;
     final slot = slotById(b.slotId)!;
+    if (approve && !canCancelNormally(slot.start)) throw StateError(cancellationPolicyMessage);
     final batch = _db.batch();
     if (approve) {
       batch
@@ -964,8 +990,8 @@ class FirebaseBookingRepository implements BookingRepository {
           slotData['instructorId'] != booking.instructorId) {
         throw StateError('The consultation slot is no longer reserved for this booking.');
       }
-      if (!isBeforeBookingChangeCutoff(_slotFrom(slotSnapshot).start)) {
-        throw StateError('Cancellations must be made more than 3 hours before the appointment.');
+      if (!canCancelNormally(_slotFrom(slotSnapshot).start)) {
+        throw StateError(cancellationPolicyMessage);
       }
       tx.update(bookingRef, {
         'status': BookingStatus.canceled.name,

@@ -37,6 +37,24 @@ void main() {
     });
   });
 
+  group('Philippine calendar-day cancellation policy', () {
+    // Dec 8, 10:00 PM PHT (Dec 8 14:00 UTC).
+    final now = DateTime.utc(2026, 12, 8, 14);
+    test('today and tomorrow are emergency only, even across UTC midnight', () {
+      final tonight = DateTime.utc(2026, 12, 8, 15);
+      final tomorrow = DateTime.utc(2026, 12, 9, 15, 59);
+      final dayAfter = DateTime.utc(2026, 12, 9, 16);
+      for (final time in [tonight, tomorrow]) {
+        expect(canCancelNormally(time, now: now), isFalse);
+        expect(canRequestCancellation(time, emergency: false, now: now), isFalse);
+        expect(canRequestCancellation(time, emergency: true, now: now), isTrue);
+      }
+      expect(canCancelNormally(dayAfter, now: now), isTrue);
+      expect(canRequestCancellation(now, emergency: true, now: now), isFalse);
+      expect(canRequestCancellation(now.subtract(const Duration(hours: 1)), emergency: true, now: now), isFalse);
+    });
+  });
+
   group('mutual booking changes', () {
     late InMemoryBookingRepository repo;
     late Booking booking;
@@ -113,6 +131,60 @@ void main() {
       },
     );
 
+    test('counteroffer preserves original and requires the first proposer to accept', () async {
+      final alternate = repo.slotsFor(booking.instructorId, onlyAvailable: true)
+          .firstWhere((slot) => slot.id != proposedSlot.id);
+      await repo.requestBookingChange(bookingId: booking.id,
+          requesterId: booking.instructorId, reason: 'Faculty meeting conflict.', proposedSlotId: proposedSlot.id);
+      await repo.requestBookingChange(bookingId: booking.id,
+          requesterId: booking.studentId, reason: 'I have class at that time.', proposedSlotId: alternate.id,
+          counterProposalSlotId: proposedSlot.id);
+      expect(booking.slotId, originalSlot.id);
+      expect(booking.status, BookingStatus.changeRequested);
+      expect(booking.changeRequestedBy, booking.studentId);
+      expect(originalSlot.isLocked, isTrue);
+      expect(proposedSlot.isLocked, isFalse);
+      expect(alternate.isLocked, isTrue);
+      await expectLater(repo.reviewBookingChange(bookingId: booking.id, reviewerId: booking.studentId, approve: true), throwsStateError);
+      await expectLater(repo.reviewBookingChange(bookingId: booking.id, reviewerId: booking.instructorId, approve: true,
+          verifyProposal: true, expectedSlotId: proposedSlot.id), throwsStateError);
+      await repo.reviewBookingChange(bookingId: booking.id, reviewerId: booking.instructorId, approve: true,
+          verifyProposal: true, expectedSlotId: alternate.id);
+      expect(booking.slotId, alternate.id);
+      expect(booking.status, BookingStatus.confirmed);
+      expect(originalSlot.isLocked, isFalse);
+      expect(alternate.inQueue, isTrue);
+    });
+
+    test('late cancellation requires an emergency and the other party approval', () async {
+      originalSlot.start = DateTime.now().add(const Duration(minutes: 30));
+      originalSlot.end = originalSlot.start.add(const Duration(minutes: 30));
+      await expectLater(repo.requestBookingChange(bookingId: booking.id,
+          requesterId: booking.studentId, reason: 'An urgent medical concern.'), throwsStateError);
+      await repo.signInDemo(booking.instructorId);
+      await expectLater(repo.cancelConsultation(booking.id, reason: 'An urgent medical concern.'), throwsStateError);
+      await repo.requestBookingChange(bookingId: booking.id, requesterId: booking.studentId,
+          reason: 'An urgent medical concern.', emergency: true);
+      expect(booking.status, BookingStatus.changeRequested);
+      expect(booking.changeEmergency, isTrue);
+      expect(originalSlot.isLocked, isTrue);
+      await expectLater(repo.reviewBookingChange(bookingId: booking.id, reviewerId: booking.studentId, approve: true), throwsStateError);
+      await repo.reviewBookingChange(bookingId: booking.id, reviewerId: booking.instructorId, approve: true);
+      expect(booking.status, BookingStatus.canceled);
+      expect(booking.cancellationReason, 'An urgent medical concern.');
+      expect(originalSlot.isLocked, isFalse);
+    });
+
+    test('declining an emergency leaves the original reservation intact', () async {
+      originalSlot.start = DateTime.now().add(const Duration(minutes: 30));
+      await repo.requestBookingChange(bookingId: booking.id, requesterId: booking.instructorId,
+          reason: 'Unexpected family emergency.', emergency: true);
+      await repo.reviewBookingChange(bookingId: booking.id, reviewerId: booking.studentId, approve: false);
+      expect(booking.status, BookingStatus.confirmed);
+      expect(originalSlot.isLocked, isTrue);
+      expect(booking.changeEmergency, isFalse);
+    });
+
     test('declining a reschedule releases only the proposed slot', () async {
       final studentNotificationCount = repo
           .notificationsFor(booking.studentId)
@@ -161,6 +233,7 @@ void main() {
           bookingId: booking.id,
           requesterId: booking.instructorId,
           reason: 'I will be away from campus that day.',
+          emergency: true,
         );
 
         expect(booking.status, BookingStatus.changeRequested);
@@ -299,6 +372,7 @@ void main() {
           bookingId: booking.id,
           requesterId: booking.studentId,
           reason: 'I have a class schedule conflict.',
+          emergency: true,
         );
 
         await expectLater(
@@ -338,11 +412,11 @@ void main() {
 
     testWidgets('student can approve a professor cancellation', (tester) async {
       await tester.pumpWidget(buildBookingsScreen());
-      await tester.ensureVisible(find.text('Approve cancellation'));
+      await tester.ensureVisible(find.text('Acknowledge & cancel'));
       await tester.pumpAndSettle();
 
       expect(find.text('Decline cancellation'), findsOneWidget);
-      await tester.tap(find.text('Approve cancellation'));
+      await tester.tap(find.text('Acknowledge & cancel'));
       await tester.pumpAndSettle();
 
       expect(instructorCancellation.status, BookingStatus.canceled);

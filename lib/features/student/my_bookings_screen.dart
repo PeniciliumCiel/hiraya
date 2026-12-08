@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import '../../core/format.dart';
 import '../../core/widgets.dart';
 import '../../models/booking.dart';
+import '../../models/booking_change_policy.dart';
 import '../../state/app_state.dart';
 import '../bookings/booking_change_dialog.dart';
 
@@ -120,7 +121,7 @@ class _BookingCard extends StatelessWidget {
                 ),
               ),
             if (booking.status == BookingStatus.changeRequested)
-              _BookingChangeDetails(booking: booking),
+              BookingChangeSummary(booking: booking),
             if (waitingForOtherParty)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
@@ -139,15 +140,21 @@ class _BookingCard extends StatelessWidget {
                             : 'Decline new time',
                       ),
                     ),
+                    if (!booking.changeIsCancellation && slot != null && isBeforeBookingChangeCutoff(slot.start))
+                      OutlinedButton.icon(
+                        onPressed: () => showBookingChangeDialog(context, booking, counter: true),
+                        icon: const Icon(Icons.edit_calendar),
+                        label: const Text('Suggest another time'),
+                      ),
                     FilledButton(
-                      onPressed: () => reviewBookingChangeWithFeedback(
+                      onPressed: !canApproveBookingChange(booking, state) ? null : () => reviewBookingChangeWithFeedback(
                         context,
                         booking,
                         approve: true,
                       ),
                       child: Text(
                         booking.changeIsCancellation
-                            ? 'Approve cancellation'
+                            ? (booking.changeEmergency ? 'Acknowledge & cancel' : 'Approve cancellation')
                             : 'Approve new time',
                       ),
                     ),
@@ -165,13 +172,23 @@ class _BookingCard extends StatelessWidget {
             if (canModify)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
-                child: TextButton.icon(
-                  onPressed: () => showBookingChangeDialog(context, booking),
-                  style: TextButton.styleFrom(
-                    foregroundColor: theme.colorScheme.primary,
-                  ),
-                  icon: const Icon(Icons.edit_calendar),
-                  label: const Text('Request change or cancellation'),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: slot != null && isBeforeBookingChangeCutoff(slot.start)
+                          ? () => showBookingChangeDialog(context, booking) : null,
+                      icon: const Icon(Icons.edit_calendar),
+                      label: const Text('Reschedule'),
+                    ),
+                    TextButton.icon(
+                      onPressed: slot != null && slot.start.isAfter(DateTime.now())
+                          ? () => showBookingChangeDialog(context, booking, cancellationOnly: true) : null,
+                      icon: const Icon(Icons.event_busy),
+                      label: Text(slot != null && canCancelNormally(slot.start) ? 'Request cancellation' : 'Emergency cancellation'),
+                    ),
+                  ],
                 ),
               ),
           ],
@@ -231,33 +248,6 @@ class _BookingCard extends StatelessWidget {
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _BookingChangeDetails extends StatelessWidget {
-  const _BookingChangeDetails({required this.booking});
-
-  final Booking booking;
-
-  @override
-  Widget build(BuildContext context) {
-    final repo = context.read<AppState>().repo;
-    final proposedSlot = booking.proposedSlotId == null
-        ? null
-        : repo.slotById(booking.proposedSlotId!);
-    final requester = repo.userById(booking.changeRequestedBy ?? '');
-    final proposal = booking.changeIsCancellation
-        ? 'proposes to cancel this appointment'
-        : 'proposes ${proposedSlot == null ? 'a new time' : 'rescheduling to ${fmtDateTime(proposedSlot.start)}'}';
-
-    return Padding(
-      padding: const EdgeInsets.only(top: 8),
-      child: Text(
-        '${requester?.name ?? 'The other participant'} $proposal.\n'
-        'Reason: ${booking.changeReason ?? 'No reason provided.'}'
-        '${booking.changeRequestedBy != null && booking.changeRequestedBy != context.read<AppState>().me.id ? '\nYour approval is required. The current appointment remains booked until you decide.' : ''}',
       ),
     );
   }

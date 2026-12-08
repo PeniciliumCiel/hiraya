@@ -123,10 +123,12 @@ const attachmentPath = `bookingAttachments/${student.uid}/${bookingId}`;
 const attachmentBytes = Buffer.from('%PDF-1.4\nLocal attachment rules fixture');
 const slotId = `slot-${suffix}`;
 const replacementId = `replacement-${suffix}`;
+const firstProposalId = `first-proposal-${suffix}`;
 const slotData = { instructorId: instructor.id, start, end, isLocked: false, inQueue: false };
 await commit(instructorToken, [
   write(`slots/${slotId}`, slotData),
   write(`slots/${replacementId}`, { ...slotData, start: end, end: new Date(end.getTime() + 1800000) }),
+  write(`slots/${firstProposalId}`, { ...slotData, start: new Date(end.getTime() + 3600000), end: new Date(end.getTime() + 5400000) }),
   write(`users/${instructor.id}`, { availabilityRevision: 1 }, ['availabilityRevision']),
 ]);
 await read(strangerToken, `slots/${slotId}`);
@@ -218,18 +220,25 @@ assert.equal((await read(studentToken, `notifications/decision-${suffix}`)).fiel
 await commit(studentToken, [write(`notifications/decision-${suffix}`, { read: true }, ['read'])]);
 
 await commit(studentToken, [
-  updateSlot(replacementId, true, false),
+  updateSlot(firstProposalId, true, false),
   updateBooking({
     status: 'changeRequested', statusBeforeChange: 'confirmed', changeRequestedBy: student.id,
-    changeReason: 'A scheduling conflict', proposedSlotId: replacementId,
+    changeReason: 'A scheduling conflict', proposedSlotId: firstProposalId, changeEmergency: false,
   }),
   notify('proposed', instructor.id),
 ]);
-await commit(instructorToken, [
-  updateSlot(slotId, false, false), updateSlot(replacementId, true, true),
-  updateBooking({ status: 'confirmed', slotId: replacementId, changeRequestedBy: null, changeReason: null, proposedSlotId: null }),
-  notify('moved', student.id),
-]);
+const counter = [updateSlot(firstProposalId, false, false), updateSlot(replacementId, true, false),
+  updateBooking({ changeRequestedBy: instructor.id, changeReason: 'I can attend this later time.', proposedSlotId: replacementId }),
+  notify('counter', student.id)];
+await commit(studentToken, counter, 403);
+await commit(instructorToken, counter);
+assert.equal((await read(studentToken, `slots/${slotId}`)).fields.isLocked.booleanValue, true);
+assert.equal((await read(studentToken, `slots/${firstProposalId}`)).fields.isLocked.booleanValue, false);
+const acceptCounter = [updateSlot(slotId, false, false), updateSlot(replacementId, true, true),
+  updateBooking({ status: 'confirmed', slotId: replacementId, changeRequestedBy: null, changeReason: null, proposedSlotId: null, changeEmergency: false }),
+  notify('moved', instructor.id)];
+await commit(instructorToken, acceptCounter, 403);
+await commit(studentToken, acceptCounter);
 const notesPath = `sessionNotes/${bookingId}`;
 const notes = 'Reviewed the worksheet and agreed on follow-up exercises.';
 const complete = [updateSlot(replacementId, true, false), updateBooking({ status: 'completed' })];
@@ -284,6 +293,33 @@ assert.equal((await read(studentToken, `slots/${directSlot}`)).fields.isLocked.b
 assert.equal((await read(studentToken, `notifications/direct-${suffix}`)).fields.message.stringValue, directReason);
 await commit(instructorToken, [directUpdate, directRelease, directNotification], 403);
 console.log('Direct instructor cancellation rules checks passed.');
+
+// Thirty minutes ahead is necessarily today or tomorrow in Philippine time.
+const lateSlot = `late-slot-${suffix}`;
+const lateBooking = `late-booking-${suffix}`;
+const lateReason = 'Unexpected emergency requiring cancellation.';
+const lateStart = new Date(Date.now() + 1800000);
+await commit(instructorToken, [write(`slots/${lateSlot}`, { ...slotData, start: lateStart, end: new Date(lateStart.getTime() + 1800000) })]);
+const lateLock = (locked) => write(`slots/${lateSlot}`, { bookingId: lateBooking, isLocked: locked, inQueue: locked }, ['bookingId', 'isLocked', 'inQueue']);
+const lateUpdate = (data) => write(`bookings/${lateBooking}`, data, Object.keys(data));
+await commit(studentToken, [lateLock(true), write(`bookings/${lateBooking}`, {
+  studentId: student.id, instructorId: instructor.id, slotId: lateSlot, topic: 'Emergency test',
+  status: 'pending', statusBeforeCancel: 'confirmed', createdAt: new Date(),
+})]);
+await commit(instructorToken, [lateUpdate({ status: 'confirmed' })]);
+await commit(instructorToken, [lateUpdate({ status: 'canceled', cancellationReason: lateReason }), lateLock(false)], 403);
+const lateProposal = { status: 'changeRequested', statusBeforeChange: 'confirmed', changeRequestedBy: instructor.id,
+  changeReason: lateReason, proposedSlotId: null, changeEmergency: false };
+await commit(instructorToken, [lateUpdate(lateProposal)], 403);
+await commit(instructorToken, [lateUpdate({ ...lateProposal, changeEmergency: true })]);
+assert.equal((await read(studentToken, `slots/${lateSlot}`)).fields.isLocked.booleanValue, true);
+const emergencyAccept = [lateUpdate({ status: 'canceled', cancellationReason: lateReason,
+  changeRequestedBy: null, changeReason: null, proposedSlotId: null, changeEmergency: false }), lateLock(false)];
+await commit(instructorToken, emergencyAccept, 403);
+await commit(studentToken, emergencyAccept);
+assert.equal((await read(studentToken, `bookings/${lateBooking}`)).fields.status.stringValue, 'canceled');
+assert.equal((await read(studentToken, `slots/${lateSlot}`)).fields.isLocked.booleanValue, false);
+console.log('Emergency cancellation requires both participants.');
 
 if (withStorage) {
   // Storage uses the auth link plus the booking (two Firestore documents).
