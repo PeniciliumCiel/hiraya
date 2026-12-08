@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:hiraya/features/instructor/cancel_consultation_dialog.dart';
+import 'package:hiraya/features/instructor/instructor_home.dart';
+import 'package:hiraya/features/instructor/review_requests_screen.dart';
 import 'package:hiraya/features/notifications/notifications_screen.dart';
 import 'package:hiraya/features/student/my_bookings_screen.dart';
 import 'package:hiraya/state/app_state.dart';
@@ -89,6 +91,44 @@ void main() {
     await tester.pumpAndSettle();
     expect(booking.status, BookingStatus.canceled);
     expect(find.byType(CancelConsultationDialog), findsNothing);
+  });
+
+  testWidgets('instructor cancels from the actual Requests screen', (
+    tester,
+  ) async {
+    final state = AppState(repo);
+    addTearDown(state.dispose);
+    await state.signInDemo(repo.userById('i1')!);
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: state,
+        child: const MaterialApp(home: InstructorHome()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final card = find.byKey(ValueKey(booking.id));
+    final cancel = find.descendant(
+      of: card,
+      matching: find.text('Cancel consultation'),
+    );
+    final requestList = find.descendant(
+      of: find.byType(ReviewRequestsScreen),
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(cancel, 250, scrollable: requestList);
+    await Scrollable.ensureVisible(tester.element(cancel), alignment: 0.5);
+    await tester.pumpAndSettle();
+    expect(cancel.hitTestable(), findsOneWidget);
+    await tester.tap(cancel.hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.byType(CancelConsultationDialog), findsOneWidget);
+    await tester.enterText(find.byType(TextField), reason);
+    await tester.tap(find.text('Confirm cancellation'));
+    await tester.pumpAndSettle();
+    expect(booking.status, BookingStatus.canceled);
+    expect(slot.isLocked, isFalse);
+    expect(find.byType(CancelConsultationDialog), findsNothing);
+    expect(card, findsNothing);
   });
 
   testWidgets('student sees cancellation reason and can read the alert', (

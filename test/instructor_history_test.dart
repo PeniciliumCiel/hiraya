@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hiraya/data/in_memory_booking_repository.dart';
 import 'package:hiraya/features/instructor/instructor_home.dart';
+import 'package:hiraya/features/instructor/review_requests_screen.dart';
 import 'package:hiraya/models/booking.dart';
 import 'package:hiraya/models/booking_attachment.dart';
 import 'package:hiraya/state/app_state.dart';
@@ -65,10 +66,23 @@ void main() {
         of: topicCard,
         matching: find.text('Mark completed'),
       );
-      await tester.scrollUntilVisible(complete, 250);
-      await tester.tap(complete);
+      final requestList = find.descendant(
+        of: find.byType(ReviewRequestsScreen),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(complete, 250, scrollable: requestList);
+      // A built widget can still be clipped by the bottom navigation bar.
+      await Scrollable.ensureVisible(tester.element(complete), alignment: 0.5);
       await tester.pumpAndSettle();
-      final field = find.byType(TextField);
+      expect(complete.hitTestable(), findsOneWidget);
+      await tester.tap(complete.hitTestable());
+      await tester.pumpAndSettle();
+      expect(find.text('Complete consultation'), findsOneWidget);
+      final field = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextField),
+      );
+      expect(field, findsOneWidget);
       final submit = find.text('Save and complete');
       await tester.enterText(field, notes);
       await tester.tap(submit);
