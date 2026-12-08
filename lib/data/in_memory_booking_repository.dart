@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import '../core/format.dart';
 import '../models/app_notification.dart';
 import '../models/app_user.dart';
 import '../models/booking.dart';
+import '../models/booking_attachment.dart';
 import '../models/booking_change_policy.dart';
 import '../models/instructor_availability.dart';
 import '../models/slot.dart';
@@ -67,6 +69,8 @@ class InMemoryBookingRepository implements BookingRepository {
 
   final List<Slot> _slots = [];
   final List<Booking> _bookings = [];
+  final Map<String, Uint8List> _attachments = {};
+  final Map<String, String> _sessionNotes = {};
   final List<AppNotification> _notifications = [];
   final Map<String, InstructorAvailability> _availability = {};
   final _changes = StreamController<void>.broadcast();
@@ -107,6 +111,11 @@ class InMemoryBookingRepository implements BookingRepository {
 
   @override
   Future<void> signOut() async => _current = null;
+
+  @override
+  Future<void> sendPasswordReset(String email) async {
+    throw AuthFailure('Password reset is available in Firebase mode.');
+  }
 
   // ---------------------------------------------------------------- seed
 
@@ -397,26 +406,61 @@ class InMemoryBookingRepository implements BookingRepository {
   }
 
   @override
+  String newBookingId() => _nextId('b');
+
+  @override
+  Future<Uint8List> readAttachment(Booking booking) async {
+    final saved = _bookings
+        .where((entry) => entry.id == booking.id)
+        .firstOrNull;
+    if (saved == null ||
+        _current?.role != UserRole.instructor ||
+        saved.instructorId != _current?.id) {
+      throw const AttachmentFailure(
+        'You do not have access to this attachment.',
+      );
+    }
+    final bytes = _attachments[saved.id];
+    if (bytes == null) {
+      throw const AttachmentFailure('This booking has no attachment.');
+    }
+    return Uint8List.fromList(bytes);
+  }
+
+  @override
   Future<Booking> book({
     required String studentId,
     required String slotId,
     required String topic,
-    String? fileName,
+    String? requestId,
+    BookingAttachment? attachment,
   }) async {
+    final existing = _bookings
+        .where((booking) => booking.id == requestId)
+        .firstOrNull;
+    if (existing != null) {
+      if (existing.studentId == studentId) return existing;
+      throw SlotUnavailableException();
+    }
     final slot = slotById(slotId);
     if (slot == null || slot.isLocked) throw SlotUnavailableException();
     slot.isLocked = true;
     slot.inQueue = true;
+    final bookingId = requestId ?? newBookingId();
     final booking = Booking(
-      id: _nextId('b'),
+      id: bookingId,
       studentId: studentId,
       instructorId: slot.instructorId,
       slotId: slotId,
       topic: topic,
-      fileName: fileName,
+      fileName: attachment?.name,
+      attachmentPath: attachment == null ? null : 'mock-attachments/$bookingId',
       createdAt: DateTime.now(),
     );
     _bookings.add(booking);
+    if (attachment != null) {
+      _attachments[booking.id] = Uint8List.fromList(attachment.bytes);
+    }
     _notify(
       slot.instructorId,
       'New request from ${_name(studentId)} for ${fmtDateTime(slot.start)}.',
@@ -611,15 +655,36 @@ class InMemoryBookingRepository implements BookingRepository {
   }
 
   @override
-  Future<void> markCompleted(String bookingId) async {
+  Future<void> markCompleted(String bookingId, {required String notes}) async {
     final b = _booking(bookingId);
-    if (b.status != BookingStatus.confirmed) return;
+    _requireAssignedInstructor(b);
+    if (b.status == BookingStatus.completed) return;
+    if (b.status != BookingStatus.confirmed) {
+      throw StateError('Only confirmed consultations can be completed.');
+    }
+    final text = notes.trim();
+    if (text.length > maxSessionNotesLength) {
+      throw ArgumentError('Session notes are too long.');
+    }
+    _sessionNotes[b.id] = text;
     b.status = BookingStatus.completed;
     slotById(b.slotId)?.inQueue = false;
     _notify(
       b.studentId,
       'Your consultation with ${_name(b.instructorId)} is marked completed.',
     );
+  }
+
+  @override
+  Future<String?> readSessionNotes(String bookingId) async {
+    _requireAssignedInstructor(_booking(bookingId));
+    return _sessionNotes[bookingId];
+  }
+
+  void _requireAssignedInstructor(Booking booking) {
+    if (_current?.role != UserRole.instructor || _current?.id != booking.instructorId) {
+      throw StateError('Only the assigned instructor can access session notes.');
+    }
   }
 
   // --------------------------------------------------------------- queue
@@ -681,9 +746,4 @@ class InMemoryBookingRepository implements BookingRepository {
     }
   }
 
-  @override
-  Future<void> seedFirestore() {
-    // TODO: implement seedFirestore
-    throw UnimplementedError();
-  }
 }

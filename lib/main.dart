@@ -1,5 +1,9 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:firebase_storage/firebase_storage.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:hiraya/firebase_options.dart';
 import 'package:provider/provider.dart';
@@ -9,12 +13,14 @@ import 'data/booking_repository.dart';
 import 'data/firebase_booking_repository.dart';
 import 'data/in_memory_booking_repository.dart';
 import 'features/auth/login_screen.dart';
+import 'features/auth/auth_screens.dart';
 import 'features/instructor/instructor_home.dart';
 import 'features/student/student_home.dart';
 import 'models/app_user.dart';
 import 'state/app_state.dart';
 
 const _useMock = bool.fromEnvironment('USE_MOCK');
+const _useEmulator = bool.fromEnvironment('USE_FIREBASE_EMULATOR');
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -22,25 +28,54 @@ void main() async {
   final BookingRepository repo;
   if (_useMock) {
     repo = InMemoryBookingRepository();
+  } else if (_useEmulator) {
+    final app = await Firebase.initializeApp(
+      name: 'hiraya-emulator',
+      options: const FirebaseOptions(
+        apiKey: 'demo-api-key',
+        appId: '1:1234567890:web:0123456789abcdef',
+        messagingSenderId: '1234567890',
+        projectId: 'demo-hiraya',
+        storageBucket: 'demo-hiraya.appspot.com',
+      ),
+    );
+    const configuredHost = String.fromEnvironment('FIREBASE_EMULATOR_HOST');
+    final host = configuredHost.isNotEmpty
+        ? configuredHost
+        : !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+        ? '10.0.2.2'
+        : 'localhost';
+    final auth = FirebaseAuth.instanceFor(app: app);
+    await auth.useAuthEmulator(host, 9099);
+    final db = FirebaseFirestore.instanceFor(app: app);
+    db.useFirestoreEmulator(host, 8080);
+    final storage = FirebaseStorage.instanceFor(app: app);
+    await storage.useStorageEmulator(host, 9199);
+    repo = FirebaseBookingRepository(
+      auth: auth,
+      db: db,
+      storage: storage,
+      storageEmulator: Uri(scheme: 'http', host: host, port: 9199),
+    );
   } else {
     await Firebase.initializeApp(
       options: DefaultFirebaseOptions.currentPlatform,
     );
-    final firebaseRepo = FirebaseBookingRepository();
-    await firebaseRepo.loadDemoUsers();
-    repo = firebaseRepo;
+    repo = FirebaseBookingRepository();
   }
 
   runApp(
     ChangeNotifierProvider(
-      create: (_) => AppState(repo),
-      child: const ConsultApp(),
+      create: (_) => AppState(repo)..restoreSession(),
+      child: const ConsultApp(useMock: _useMock),
     ),
   );
 }
 
 class ConsultApp extends StatelessWidget {
-  const ConsultApp({super.key});
+  const ConsultApp({super.key, this.useMock = false});
+
+  final bool useMock;
 
   @override
   Widget build(BuildContext context) {
@@ -48,7 +83,7 @@ class ConsultApp extends StatelessWidget {
       title: 'Student Consultation Appointment System',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(),
-      home: const RootGate(),
+      home: RootGate(useMock: useMock),
       // On web, keep the app phone-sized so it looks like the real thing.
       builder: (context, child) {
         if (!kIsWeb) return child!;
@@ -68,14 +103,34 @@ class ConsultApp extends StatelessWidget {
 
 /// Shows login, or the student/instructor home depending on who is logged in.
 class RootGate extends StatelessWidget {
-  const RootGate({super.key});
+  const RootGate({super.key, required this.useMock});
+
+  final bool useMock;
 
   @override
   Widget build(BuildContext context) {
-    final user = context.watch<AppState>().user;
-    if (user == null) return const LoginScreen();
-    return user.role == UserRole.student
-        ? const StudentHome()
-        : const InstructorHome();
+    final state = context.watch<AppState>();
+    if (state.booting) {
+      return const Scaffold(
+        body: Center(
+          child: CircularProgressIndicator(semanticsLabel: 'Loading session'),
+        ),
+      );
+    }
+    if (state.sessionError case final message?) {
+      return ProfileRecoveryScreen(message: message);
+    }
+    final user = state.user;
+    if (user == null) {
+      return useMock ? const LoginScreen() : const SignInScreen();
+    }
+    return KeyedSubtree(
+      key: ValueKey(user.id),
+      child: switch (user.role) {
+        UserRole.student => const StudentHome(),
+        UserRole.instructor => const InstructorHome(),
+        UserRole.admin => const AdminHome(),
+      },
+    );
   }
 }

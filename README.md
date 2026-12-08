@@ -21,13 +21,14 @@ git clone <repo-url>
 cd consult_app
 flutter pub get
 flutter run              # Firebase-backed app
-# or: flutter run -d chrome
+# or: flutter run -d chrome  # Firebase-backed web app
 ```
 
 For an offline instructor-workflow demo with seeded requests, run:
 
 ```bash
 flutter run -d emulator-5554 --dart-define=USE_MOCK=true
+# or: flutter run -d chrome --dart-define=USE_MOCK=true
 ```
 
 Choose any instructor to see their own office hours and request dashboard.
@@ -52,6 +53,80 @@ approves; declining releases the proposed slot and keeps the original booking.
 Requests and approvals must happen at least three hours before the existing
 appointment, and reschedule times must also be at least three hours away.
 Both participants receive in-app notifications for proposals and decisions.
+
+### Authentication and team handoff
+
+Firebase mode opens email/password sign-in. Enable **Authentication → Sign-in
+method → Email/Password** in the designated development project. In
+**Authentication → Settings → User actions**, disable end-user account creation
+if the project is restricted to administrator-provisioned accounts. Enable
+email enumeration protection. Deploy `firestore.rules` to the designated project
+only after review. [Firebase password auth](https://firebase.google.com/docs/auth/flutter/password-auth) ·
+[Firebase user self-service settings](https://firebase.google.com/docs/auth/users)
+
+In **Authentication → Users**, add the development account. In Firestore, create
+or reuse its `users/{profileId}` document with `name`, `department`, `active: true`,
+and `role` set to `student`, `instructor`, or `admin`. Create
+`authProfiles/{FirebaseUID}` with `profileId` pointing to that document. For
+example, `authProfiles/uid-fictional-001` contains `{ "profileId": "student-fictional-001" }`.
+Existing `bookings.studentId`, `bookings.instructorId`, `slots.instructorId`, and
+`notifications.userId` retain their profile IDs. Keep `users` as the signed-in
+display directory and put private records in collections with separate rules.
+Create links and assign roles through the Console or a trusted server.
+
+For local verification, start the emulators and run the app in a second terminal.
+The emulator launches below use only the `demo-hiraya` project.
+
+```bash
+firebase emulators:start --project demo-hiraya --only auth,firestore,storage
+flutter run -d emulator-5554 --dart-define=USE_FIREBASE_EMULATOR=true
+flutter run -d chrome --dart-define=USE_FIREBASE_EMULATOR=true
+node test/firebase_auth_emulator_test.mjs
+node test/firebase_auth_emulator_test.mjs --storage
+```
+
+The Node check creates disposable fixtures and uses separate emulator Auth
+sessions. To enter accounts manually through the local Emulator UI, enable
+`emulators.ui.enabled` in your local copy of `firebase.json` and provision the
+same Auth user and Firestore documents there.
+
+- **Consultation records** use `context.watch<AppState>().me.id` and `.role`
+  inside a protected dashboard. `me.id` is the existing booking ownership ID.
+- **Administration** starts at `AdminHome` through `RootGate`. `users.role` is
+  the trusted role. Administrative writes require a trusted backend.
+- **Reminders** use the profile ID for `notifications.userId`. `me.authUid` is
+  the linked Firebase UID in Firebase mode. AppState clears the current user on
+  sign-out and the Firebase repository cancels listeners and clears scoped data.
+
+Branch from the lead’s commit containing the auth screens, Firebase repository,
+rules, and tests together.
+
+### Booking attachments
+
+Students can attach one PDF, PNG, or JPEG up to 10 MB. The booking keeps its
+existing owner IDs and adds an optional `attachmentPath`. The assigned instructor
+opens it from Requests on Android or downloads it from Requests on web. Older
+bookings with a display filename still load without an attachment action.
+
+For Firebase mode, provision Cloud Storage on the [Blaze plan](https://firebase.google.com/docs/storage/flutter/start)
+for the configured development bucket
+and deploy both `firestore.rules` and `storage.rules` together after review. Enable
+the Storage rules service permission to read the default Firestore database when
+Firebase prompts for it. Configure the bucket CORS policy for the web app's
+origins and authenticated media GETs if required by your deployment. The rules
+use the instructor's `authProfiles` link to authorize downloads, so remove that
+link when revoking access. The app stores no public download URL. Set up cleanup
+for staged objects that are not referenced by a booking.
+
+### Session notes and instructor History
+
+An instructor can enter optional private notes when completing a confirmed
+consultation and reopen the topic, notes, and attachment from **History**.
+Notes live in `sessionNotes/{bookingId}` and only the assigned instructor
+can read them. Student History still reads the original booking. Student
+visibility of session notes is a separate policy decision. Older completed
+records can open without notes or attachments. Deploy the completion UI and
+Firestore rules together because completion now includes a private note write.
 
 ---
 

@@ -1,8 +1,13 @@
+import 'dart:typed_data';
+
 import '../models/app_notification.dart';
 import '../models/app_user.dart';
 import '../models/booking.dart';
+import '../models/booking_attachment.dart';
 import '../models/instructor_availability.dart';
 import '../models/slot.dart';
+
+const maxSessionNotesLength = 4000;
 
 /// Thrown when a slot is already taken, overlaps, or can't be removed.
 class SlotUnavailableException implements Exception {
@@ -24,6 +29,11 @@ class AuthFailure implements Exception {
   String toString() => message;
 }
 
+/// Authentication succeeded, but the account's profile could not be opened.
+class ProfileFailure extends AuthFailure {
+  ProfileFailure(super.message);
+}
+
 /// THE CONTRACT. Everyone codes against this interface.
 /// Do not change it without telling the lead (Person 1).
 ///
@@ -43,6 +53,7 @@ abstract class BookingRepository {
 
   /// Throws [AuthFailure] on bad credentials.
   Future<AppUser> signIn(String email, String password);
+  Future<void> sendPasswordReset(String email);
   Future<AppUser> signInDemo(String userId);
   Future<void> signOut();
 
@@ -67,14 +78,20 @@ abstract class BookingRepository {
   List<Booking> bookingsForStudent(String studentId);
   List<Booking> bookingsForInstructor(String instructorId);
 
+  /// Allocate once per form so a retry targets the same booking.
+  String newBookingId();
+
   /// Locks the slot and creates a PENDING booking. Throws
   /// [SlotUnavailableException] if the slot is already locked.
   Future<Booking> book({
     required String studentId,
     required String slotId,
     required String topic,
-    String? fileName,
+    String? requestId,
+    BookingAttachment? attachment,
   });
+
+  Future<Uint8List> readAttachment(Booking booking);
 
   /// Either party proposes a cancellation or a new slot. The other party
   /// must approve before the booking changes.
@@ -95,7 +112,12 @@ abstract class BookingRepository {
   // --- Instructor actions ---
   Future<void> reviewRequest(String bookingId, {required bool approve});
   Future<void> reviewCancellation(String bookingId, {required bool approve});
-  Future<void> markCompleted(String bookingId);
+
+  /// Completes a confirmed booking and saves its private notes together.
+  Future<void> markCompleted(String bookingId, {required String notes});
+
+  /// Returns the assigned instructor's notes. Older bookings may have none.
+  Future<String?> readSessionNotes(String bookingId);
 
   // --- Queue ---
   /// 1-based position among active bookings of the same instructor on the
@@ -111,7 +133,4 @@ abstract class BookingRepository {
   List<AppNotification> notificationsFor(String userId);
   int unreadCount(String userId);
   Future<void> markAllRead(String userId);
-
-  // --- Seed data ---
-  Future<void> seedFirestore() async {} // Add to interface
 }

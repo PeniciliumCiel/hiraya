@@ -1,9 +1,6 @@
 // OWNER: Person 2 (Auth & roles)
-// Starter: demo login where you tap an account. Upgrade ideas: email/password
-// form with demo credentials, remember last user, nicer branding.
 
 import 'package:flutter/material.dart';
-import 'package:hiraya/data/firebase_booking_repository.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/widgets.dart';
@@ -26,38 +23,7 @@ class LoginScreen extends StatelessWidget {
         child: ListView(
           padding: const EdgeInsets.all(24),
           children: [
-            // Inside LoginScreen build method children list:
             const SizedBox(height: 32),
-            if (state.repo is FirebaseBookingRepository)
-              OutlinedButton.icon(
-                onPressed: () async {
-                  final repo = context.read<AppState>().repo;
-                  if (repo is! FirebaseBookingRepository) return;
-                  try {
-                    await repo.seedFirestore();
-                    await repo.loadDemoUsers();
-
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text(
-                            'Database seeded successfully! Refreshing...',
-                          ),
-                        ),
-                      );
-                    }
-                  } catch (e) {
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Seeding failed: $e')),
-                      );
-                    }
-                  }
-                },
-                icon: const Icon(Icons.cloud_upload_outlined),
-                label: const Text('Seed Firestore Demo Data'),
-              ),
-            const SizedBox(height: 24),
             Icon(
               Icons.event_available,
               size: 64,
@@ -110,8 +76,9 @@ class _UserTile extends StatelessWidget {
           } catch (e) {
             if (!context.mounted) return;
 
-            ScaffoldMessenger.of(context)
-                .showSnackBar(SnackBar(content: Text(e.toString())));
+            ScaffoldMessenger.of(
+              context,
+            ).showSnackBar(SnackBar(content: Text(e.toString())));
           }
         },
       ),

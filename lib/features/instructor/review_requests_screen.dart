@@ -3,6 +3,7 @@
 // mark sessions completed, instructor-side cancel.
 
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart' show Uint8List;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -10,15 +11,28 @@ import '../../core/format.dart';
 import '../../core/widgets.dart';
 import '../../models/booking.dart';
 import '../../state/app_state.dart';
+import '../bookings/attachment_files.dart';
+import '../bookings/booking_attachment_button.dart';
 import '../bookings/booking_change_dialog.dart';
+import 'complete_consultation_dialog.dart';
 
 class ReviewRequestsScreen extends StatelessWidget {
-  const ReviewRequestsScreen({super.key});
+  const ReviewRequestsScreen({
+    super.key,
+    this.openAttachment = openBookingAttachment,
+  });
+
+  final Future<void> Function(String, Uint8List) openAttachment;
 
   @override
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
     final all = state.repo.bookingsForInstructor(state.me.id);
+    _RequestCard card(Booking booking) => _RequestCard(
+      key: ValueKey(booking.id),
+      booking: booking,
+      openAttachment: openAttachment,
+    );
     final pending = all
         .where((b) => b.status == BookingStatus.pending)
         .toList();
@@ -55,7 +69,7 @@ class ReviewRequestsScreen extends StatelessWidget {
           ),
         if (pending.isNotEmpty) ...[
           const SectionHeader('Pending requests'),
-          ...pending.map((b) => _RequestCard(booking: b)),
+          ...pending.map(card),
         ],
         if (cancels.isNotEmpty) ...[
           const SectionHeader('Cancellation requests'),
@@ -70,15 +84,15 @@ class ReviewRequestsScreen extends StatelessWidget {
               ),
             ),
           ),
-          ...cancels.map((b) => _RequestCard(booking: b)),
+          ...cancels.map(card),
         ],
         if (changes.isNotEmpty) ...[
           const SectionHeader('Mutual change requests'),
-          ...changes.map((b) => _RequestCard(booking: b)),
+          ...changes.map(card),
         ],
         if (confirmed.isNotEmpty) ...[
           const SectionHeader('Confirmed sessions'),
-          ...confirmed.map((b) => _RequestCard(booking: b)),
+          ...confirmed.map(card),
         ],
       ],
     );
@@ -193,9 +207,14 @@ class _OverviewCount extends StatelessWidget {
 }
 
 class _RequestCard extends StatefulWidget {
-  const _RequestCard({required this.booking});
+  const _RequestCard({
+    super.key,
+    required this.booking,
+    required this.openAttachment,
+  });
 
   final Booking booking;
+  final Future<void> Function(String, Uint8List) openAttachment;
 
   @override
   State<_RequestCard> createState() => _RequestCardState();
@@ -203,6 +222,21 @@ class _RequestCard extends StatefulWidget {
 
 class _RequestCardState extends State<_RequestCard> {
   bool _busy = false;
+
+  Future<void> _complete() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) =>
+            CompleteConsultationDialog(bookingId: widget.booking.id),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   void _toast(BuildContext context, String message) {
     ScaffoldMessenger.of(
@@ -370,13 +404,7 @@ class _RequestCardState extends State<_RequestCard> {
           label: const Text('Request change'),
         ),
         FilledButton(
-          onPressed: _busy
-              ? null
-              : () => _run(
-                  context,
-                  () => state.markCompleted(booking.id),
-                  'Marked as completed.',
-                ),
+          onPressed: _busy ? null : _complete,
           child: const Text('Mark completed'),
         ),
       ],
@@ -421,7 +449,15 @@ class _RequestCardState extends State<_RequestCard> {
               ),
             if (booking.status == BookingStatus.changeRequested)
               _InstructorChangeDetails(booking: booking),
-            if (booking.fileName != null)
+            if (booking.attachmentPath != null && booking.fileName != null)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: BookingAttachmentButton(
+                  booking: booking,
+                  openAttachment: widget.openAttachment,
+                ),
+              )
+            else if (booking.fileName != null)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
                 child: Row(

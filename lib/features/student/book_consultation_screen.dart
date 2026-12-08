@@ -8,13 +8,20 @@ import 'package:provider/provider.dart';
 
 import '../../core/format.dart';
 import '../../data/booking_repository.dart';
+import '../../models/booking_attachment.dart';
 import '../../models/slot.dart';
 import '../../state/app_state.dart';
+import '../bookings/attachment_files.dart';
 
 class BookConsultationScreen extends StatefulWidget {
-  const BookConsultationScreen({super.key, required this.slot});
+  const BookConsultationScreen({
+    super.key,
+    required this.slot,
+    this.pickAttachment = pickBookingAttachment,
+  });
 
   final Slot slot;
+  final Future<BookingAttachment?> Function() pickAttachment;
 
   @override
   State<BookConsultationScreen> createState() => _BookConsultationScreenState();
@@ -23,7 +30,9 @@ class BookConsultationScreen extends StatefulWidget {
 class _BookConsultationScreenState extends State<BookConsultationScreen> {
   final _formKey = GlobalKey<FormState>();
   final _topicCtrl = TextEditingController();
-  String? _fileName;
+  BookingAttachment? _attachment;
+  String? _requestId;
+  bool _isPicking = false;
   bool _isSaving = false;
 
   @override
@@ -33,18 +42,22 @@ class _BookConsultationScreenState extends State<BookConsultationScreen> {
   }
 
   Future<void> _submit() async {
-    if (_isSaving || !_formKey.currentState!.validate()) return;
+    if (_isSaving || _isPicking || !_formKey.currentState!.validate()) return;
     final route = ModalRoute.of(context);
     setState(() => _isSaving = true);
 
     String? errorMessage;
     try {
-      await context.read<AppState>().book(
+      final state = context.read<AppState>();
+      await state.book(
         widget.slot,
         _topicCtrl.text.trim(),
-        fileName: _fileName,
+        requestId: _requestId ??= state.repo.newBookingId(),
+        attachment: _attachment,
       );
     } on SlotUnavailableException catch (e) {
+      errorMessage = e.message;
+    } on AttachmentFailure catch (e) {
       errorMessage = e.message;
     } catch (_) {
       errorMessage = 'Could not save your booking. Please try again.';
@@ -64,6 +77,26 @@ class _BookConsultationScreenState extends State<BookConsultationScreen> {
     messenger.showSnackBar(
       const SnackBar(content: Text('Request sent! Check the Bookings tab.')),
     );
+  }
+
+  Future<void> _pickAttachment() async {
+    if (_isPicking || _isSaving) return;
+    setState(() => _isPicking = true);
+    try {
+      final selected = await widget.pickAttachment();
+      if (selected != null && mounted) setState(() => _attachment = selected);
+    } catch (error) {
+      if (mounted) {
+        final message = error is AttachmentFailure
+            ? error.message
+            : 'Could not read the selected file. Choose a local copy and try again.';
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(message)));
+      }
+    } finally {
+      if (mounted) setState(() => _isPicking = false);
+    }
   }
 
   @override
@@ -95,7 +128,8 @@ class _BookConsultationScreenState extends State<BookConsultationScreen> {
               maxLines: 3,
               decoration: const InputDecoration(
                 labelText: 'Consultation topic',
-                hintText: 'e.g. Grade concern, missed assignment, absence excuse',
+                hintText:
+                    'e.g. Grade concern, missed assignment, absence excuse',
                 border: OutlineInputBorder(),
               ),
               validator: (v) => (v == null || v.trim().isEmpty)
@@ -104,10 +138,9 @@ class _BookConsultationScreenState extends State<BookConsultationScreen> {
             ),
           ),
           const SizedBox(height: 12),
-          if (_fileName == null)
+          if (_attachment == null)
             OutlinedButton.icon(
-              // TODO(Person 3): replace with a real picker (file_picker package)
-              onPressed: () => setState(() => _fileName = 'excuse_letter.pdf'),
+              onPressed: _isSaving || _isPicking ? null : _pickAttachment,
               icon: const Icon(Icons.attach_file),
               label: const Text('Attach file (optional)'),
             )
@@ -116,13 +149,17 @@ class _BookConsultationScreenState extends State<BookConsultationScreen> {
               alignment: Alignment.centerLeft,
               child: InputChip(
                 avatar: const Icon(Icons.description, size: 18),
-                label: Text(_fileName!),
-                onDeleted: () => setState(() => _fileName = null),
+                label: Text(_attachment!.name, overflow: TextOverflow.ellipsis),
+                onDeleted: _isSaving
+                    ? null
+                    : () => setState(() => _attachment = null),
               ),
             ),
           const SizedBox(height: 24),
+          const Text('PDF, PNG or JPEG up to 10 MB.'),
+          const SizedBox(height: 8),
           FilledButton(
-            onPressed: _isSaving ? null : _submit,
+            onPressed: _isSaving || _isPicking ? null : _submit,
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),
               child: Text(_isSaving ? 'Saving…' : 'Confirm booking'),
