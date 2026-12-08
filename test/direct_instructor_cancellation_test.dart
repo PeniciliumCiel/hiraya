@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:hiraya/features/instructor/cancel_consultation_dialog.dart';
+import 'package:hiraya/features/notifications/notifications_screen.dart';
+import 'package:hiraya/features/student/my_bookings_screen.dart';
 import 'package:hiraya/state/app_state.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hiraya/data/in_memory_booking_repository.dart';
@@ -87,6 +89,36 @@ void main() {
     await tester.pumpAndSettle();
     expect(booking.status, BookingStatus.canceled);
     expect(find.byType(CancelConsultationDialog), findsNothing);
+  });
+
+  testWidgets('student sees cancellation reason and can read the alert', (
+    tester,
+  ) async {
+    await repo.cancelConsultation(booking.id, reason: reason);
+    final state = AppState(repo);
+    addTearDown(state.dispose);
+    await state.signInDemo(repo.userById('s1')!);
+    Future<void> show(Widget body) => tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: state,
+        child: MaterialApp(home: Scaffold(body: body)),
+      ),
+    );
+    await show(const MyBookingsScreen());
+    await tester.pumpAndSettle();
+    final historyReason = find.text('Cancellation reason: $reason');
+    await tester.scrollUntilVisible(historyReason, 200);
+    expect(historyReason, findsOneWidget);
+
+    await show(const NotificationsScreen());
+    await tester.pumpAndSettle();
+    final alert = find.text('Your instructor canceled your consultation. Reason: $reason');
+    await tester.scrollUntilVisible(alert, 200);
+    expect(alert, findsOneWidget);
+    expect(state.unreadCount, greaterThan(0));
+    await tester.tap(find.text('Mark all as read'));
+    await tester.pumpAndSettle();
+    expect(state.unreadCount, 0);
   });
 
 }

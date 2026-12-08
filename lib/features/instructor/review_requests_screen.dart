@@ -224,10 +224,14 @@ class _RequestCard extends StatefulWidget {
 
 class _RequestCardState extends State<_RequestCard> {
   bool _busy = false;
+  bool _dialogOpen = false;
 
   Future<void> _complete() async {
     if (_busy) return;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _dialogOpen = true;
+    });
     try {
       await showDialog<bool>(
         context: context,
@@ -236,13 +240,21 @@ class _RequestCardState extends State<_RequestCard> {
             CompleteConsultationDialog(bookingId: widget.booking.id),
       );
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _dialogOpen = false;
+        });
+      }
     }
   }
 
   Future<void> _cancel() async {
     if (_busy) return;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _dialogOpen = true;
+    });
     try {
       await showDialog<bool>(
         context: context,
@@ -250,7 +262,12 @@ class _RequestCardState extends State<_RequestCard> {
         builder: (_) => CancelConsultationDialog(bookingId: widget.booking.id),
       );
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _dialogOpen = false;
+        });
+      }
     }
   }
 
@@ -265,6 +282,7 @@ class _RequestCardState extends State<_RequestCard> {
     Future<void> Function() action,
     String successMessage,
   ) async {
+    if (_busy) return;
     setState(() => _busy = true);
     try {
       await action();
@@ -500,7 +518,7 @@ class _RequestCardState extends State<_RequestCard> {
                   children: actions,
                 ),
               ),
-            if (_busy)
+            if (_busy && !_dialogOpen)
               const Padding(
                 padding: EdgeInsets.only(top: 12),
                 child: LinearProgressIndicator(),

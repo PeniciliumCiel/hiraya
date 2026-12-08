@@ -52,6 +52,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.enterText(topicField, topic);
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
   }
 
   testWidgets(
@@ -64,17 +66,20 @@ void main() {
       var picks = 0;
       await openForm(tester, picker: () async => picks++ == 0 ? null : file);
       final attach = find.text('Attach file (optional)');
+      await tester.ensureVisible(attach);
       await tester.tap(attach);
       await tester.pumpAndSettle();
       expect(tester.widget<TextFormField>(topicField).controller!.text, topic);
       expect(attach, findsOneWidget);
 
+      await tester.ensureVisible(attach);
       await tester.tap(attach);
       await tester.pumpAndSettle();
       expect(find.text(file.name), findsOneWidget);
       tester.widget<InputChip>(find.byType(InputChip)).onDeleted!();
       await tester.pumpAndSettle();
       expect(attach, findsOneWidget);
+      await tester.ensureVisible(submit);
       await tester.tap(submit);
       repo.saves.single.complete();
       await tester.pumpAndSettle();
@@ -95,8 +100,10 @@ void main() {
         Uint8List.fromList([1, 2, 3]),
       );
       await openForm(tester, picker: () async => file);
+      await tester.ensureVisible(find.text('Attach file (optional)'));
       await tester.tap(find.text('Attach file (optional)'));
       await tester.pumpAndSettle();
+      await tester.ensureVisible(submit);
       await tester.tap(submit);
       repo.saves.single.completeError(
         const AttachmentFailure('Could not upload. Retry or remove the file.'),
@@ -118,6 +125,7 @@ void main() {
         isEmpty,
       );
 
+      await tester.ensureVisible(submit);
       await tester.tap(submit);
       expect(repo.requestIds, hasLength(2));
       expect(repo.requestIds.first, isNotNull);
@@ -143,6 +151,7 @@ void main() {
     tester,
   ) async {
     await openForm(tester);
+    await tester.ensureVisible(submit);
     await tester.tap(submit);
     await tester.tap(submit);
     await tester.pumpAndSettle();
@@ -174,6 +183,7 @@ void main() {
       tester,
     ) async {
       await openForm(tester);
+      await tester.ensureVisible(submit);
       await tester.tap(submit);
       await tester.pumpAndSettle();
 
@@ -185,6 +195,7 @@ void main() {
       expect(find.text(message), findsOneWidget);
       expect(find.text(success), findsNothing);
 
+      await tester.ensureVisible(submit);
       await tester.tap(submit);
       expect(repo.saves, hasLength(2));
       repo.saves.last.complete();
@@ -201,6 +212,7 @@ void main() {
       'ignores save completion when leaving (disposed: $finishAfterDisposal)',
       (tester) async {
         await openForm(tester);
+        await tester.ensureVisible(submit);
         await tester.tap(submit);
         await tester.pumpAndSettle();
         await tester.pageBack();

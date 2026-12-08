@@ -32,15 +32,24 @@ class _CancelConsultationDialogState extends State<CancelConsultationDialog> {
       setState(() => _error = error);
       return;
     }
+    final route = ModalRoute.of(context);
     setState(() {
       _saving = true;
       _error = null;
     });
     try {
-      await context.read<AppState>().cancelConsultation(widget.bookingId, reason: reason);
-      if (mounted) Navigator.of(context).pop(true);
+      await context.read<AppState>().cancelConsultation(
+        widget.bookingId,
+        reason: reason,
+      );
+      if (!mounted || route?.isActive != true) return;
+      if (route?.isCurrent == true) {
+        Navigator.of(context).pop(true);
+      } else {
+        setState(() => _saving = false);
+      }
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || route?.isActive != true) return;
       setState(() {
         _saving = false;
         _error = 'Could not cancel the consultation. Check its status and time, then retry.';

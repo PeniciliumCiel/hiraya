@@ -114,8 +114,12 @@ and deploy both `firestore.rules` and `storage.rules` together after review. Ena
 the Storage rules service permission to read the default Firestore database when
 Firebase prompts for it. Configure the bucket CORS policy for the web app's
 origins and authenticated media GETs if required by your deployment. The rules
-use the instructor's `authProfiles` link to authorize downloads, so remove that
-link when revoking access. The app stores no public download URL. Set up cleanup
+use the instructor's `authProfiles` link and booking to authorize downloads.
+The app also rechecks the active instructor profile and saved booking on the
+server before requesting media. This app-side check is defense in depth, not a
+replacement for Storage rules. Storage can check only two Firestore documents
+per request; administrators must remove the auth link when revoking access,
+not merely set `users.active` to false. The app stores no public download URL. Set up cleanup
 for staged objects that are not referenced by a booking.
 
 ### Session notes and instructor History
@@ -124,7 +128,8 @@ An instructor can enter optional private notes when completing a confirmed
 consultation and reopen the topic, notes, and attachment from **History**.
 Notes live in `sessionNotes/{bookingId}` and only the assigned instructor
 can read them. Student History still reads the original booking. Student
-visibility of session notes is a separate policy decision. Older completed
+visibility of session notes is not permitted (instructor-only policy confirmed
+by the project lead). Older completed
 records can open without notes or attachments. Deploy the completion UI and
 Firestore rules together because completion now includes a private note write.
 

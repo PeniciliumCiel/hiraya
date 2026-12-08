@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Separated request-card progress from modal dialog state and guarded asynchronous dialog navigation.
+- Added Firestore server-read preflight checks in the attachment client and documented Storage link revocation.
+- Expanded regression coverage for the student cancellation History/Alerts UI, attachment test interactions, and revoked Storage access. Runtime verification pending.
+
 - Added direct cancellation of confirmed consultations by the assigned instructor, with a required reason, slot release, and in-app student notification.
 - Added direct cancellation regression tests and a cloud verification workflow; execution and live Firebase verification are pending.
 

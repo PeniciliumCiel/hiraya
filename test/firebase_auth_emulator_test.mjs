@@ -196,6 +196,7 @@ await commit(studentToken, [
 ]);
 if (withStorage) {
   await fetchAttachment(instructorToken, 200);
+  await fetchAttachment(studentToken, 403);
   await fetchAttachment(strangerToken, 403);
   await fetchAttachment(otherInstructorToken, 403);
   await fetchAttachment(null, 403);
@@ -283,6 +284,14 @@ assert.equal((await read(studentToken, `slots/${directSlot}`)).fields.isLocked.b
 assert.equal((await read(studentToken, `notifications/direct-${suffix}`)).fields.message.stringValue, directReason);
 await commit(instructorToken, [directUpdate, directRelease, directNotification], 403);
 console.log('Direct instructor cancellation rules checks passed.');
+
+if (withStorage) {
+  // Storage uses the auth link plus the booking (two Firestore documents).
+  // Revoking access must remove that link, not just flip the user active flag.
+  await commit('owner', [{ delete: `${documents}/authProfiles/${instructor.uid}` }]);
+  await fetchAttachment(instructorToken, 403);
+  await read(instructorToken, notesPath, 403);
+}
 
 console.log('Auth and Firestore emulator checks passed for role linking, reset, access, booking, approval, rescheduling, and completion.');
 console.log('Session notes checks passed for atomic completion, retry, persisted reads, legacy records, and private access.');

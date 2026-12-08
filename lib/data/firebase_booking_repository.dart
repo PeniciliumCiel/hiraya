@@ -502,8 +502,26 @@ class FirebaseBookingRepository implements BookingRepository {
     final client = http.Client();
     const timeout = Duration(seconds: 30);
     try {
-      final token = await _auth.currentUser?.getIdToken();
-      if (token == null) {
+      final account = _auth.currentUser;
+      if (account == null) {
+        throw const AttachmentFailure('Sign in again to open attachments.');
+      }
+      const server = GetOptions(source: Source.server);
+      final link = await _db.collection('authProfiles').doc(account.uid).get(server).timeout(timeout);
+      final profileId = link.data()?['profileId'];
+      if (profileId is! String || profileId != booking.instructorId) {
+        throw const AttachmentFailure('You do not have access to this attachment.');
+      }
+      final profile = await _db.collection('users').doc(profileId).get(server).timeout(timeout);
+      final saved = await _bookingRef(booking.id).get(server).timeout(timeout);
+      if (profile.data()?['role'] != 'instructor' ||
+          profile.data()?['active'] == false ||
+          saved.data()?['instructorId'] != profileId ||
+          saved.data()?['attachmentPath'] != path) {
+        throw const AttachmentFailure('You do not have access to this attachment.');
+      }
+      final token = await account.getIdToken();
+      if (token == null || _auth.currentUser?.uid != account.uid) {
         throw const AttachmentFailure('Sign in again to open attachments.');
       }
       final uri = _storageOrigin.replace(
@@ -529,6 +547,12 @@ class FirebaseBookingRepository implements BookingRepository {
           );
         }
         bytes.add(chunk);
+      }
+      if (_auth.currentUser?.uid != account.uid) {
+        throw const AttachmentFailure('Your session changed. Open the attachment again.');
+      }
+      if (bytes.isEmpty) {
+        throw const AttachmentFailure('This attachment is empty.');
       }
       return bytes.takeBytes();
     } finally {
