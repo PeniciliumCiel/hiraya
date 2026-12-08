@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../data/booking_repository.dart';
 import '../models/app_user.dart';
 import '../models/booking.dart';
+import '../models/booking_attachment.dart';
 import '../models/instructor_availability.dart';
 import '../models/slot.dart';
 
@@ -113,12 +114,18 @@ class AppState extends ChangeNotifier {
 
   // ---- student actions ----
 
-  Future<Booking> book(Slot slot, String topic, {String? fileName}) => _run(
+  Future<Booking> book(
+    Slot slot,
+    String topic, {
+    String? requestId,
+    BookingAttachment? attachment,
+  }) => _run(
     () => repo.book(
       studentId: me.id,
       slotId: slot.id,
       topic: topic,
-      fileName: fileName,
+      requestId: requestId,
+      attachment: attachment,
     ),
   );
 
@@ -146,6 +153,9 @@ class AppState extends ChangeNotifier {
 
   // ---- instructor actions ----
 
+  Future<Uint8List> readAttachment(Booking booking) =>
+      repo.readAttachment(booking);
+
   Future<void> addSlot(DateTime start, DateTime end) =>
       _run(() => repo.addSlot(me.id, start, end));
 
@@ -163,8 +173,11 @@ class AppState extends ChangeNotifier {
   Future<void> reviewCancellation(String bookingId, {required bool approve}) =>
       _run(() => repo.reviewCancellation(bookingId, approve: approve));
 
-  Future<void> markCompleted(String bookingId) =>
-      _run(() => repo.markCompleted(bookingId));
+  Future<void> markCompleted(String bookingId, {required String notes}) =>
+      _run(() => repo.markCompleted(bookingId, notes: notes));
+
+  Future<String?> readSessionNotes(String bookingId) =>
+      repo.readSessionNotes(bookingId);
 
   // ---- notifications ----
 

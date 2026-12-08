@@ -1,0 +1,29 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /bookingAttachments/{ownerUid}/{bookingId} {
+      function profile(uid) {
+        return /databases/(default)/documents/authProfiles/$(uid);
+      }
+      function booking() {
+        return /databases/(default)/documents/bookings/$(bookingId);
+      }
+      function stagedByOwner() {
+        return request.auth != null && request.auth.uid == ownerUid
+          && firestore.exists(profile(ownerUid)) && !firestore.exists(booking());
+      }
+      function assignedInstructor() {
+        let owner = firestore.get(profile(request.auth.uid)).data.profileId;
+        let saved = firestore.get(booking()).data;
+        return owner == saved.instructorId
+          && saved.attachmentPath == 'bookingAttachments/' + ownerUid + '/' + bookingId;
+      }
+      allow create, update: if stagedByOwner()
+        && request.resource.size > 0 && request.resource.size <= 10 * 1024 * 1024
+        && request.resource.contentType in ['application/pdf', 'image/png', 'image/jpeg']
+        && request.resource.metadata.keys().hasOnly([]);
+      allow delete: if stagedByOwner();
+      allow get: if request.auth != null && assignedInstructor();
+    }
+  }
+}

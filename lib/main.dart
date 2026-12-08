@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
@@ -35,6 +36,7 @@ void main() async {
         appId: '1:1234567890:web:0123456789abcdef',
         messagingSenderId: '1234567890',
         projectId: 'demo-hiraya',
+        storageBucket: 'demo-hiraya.appspot.com',
       ),
     );
     const configuredHost = String.fromEnvironment('FIREBASE_EMULATOR_HOST');
@@ -47,7 +49,14 @@ void main() async {
     await auth.useAuthEmulator(host, 9099);
     final db = FirebaseFirestore.instanceFor(app: app);
     db.useFirestoreEmulator(host, 8080);
-    repo = FirebaseBookingRepository(auth: auth, db: db);
+    final storage = FirebaseStorage.instanceFor(app: app);
+    await storage.useStorageEmulator(host, 9199);
+    repo = FirebaseBookingRepository(
+      auth: auth,
+      db: db,
+      storage: storage,
+      storageEmulator: Uri(scheme: 'http', host: host, port: 9199),
+    );
   } else {
     await Firebase.initializeApp(
       options: DefaultFirebaseOptions.currentPlatform,

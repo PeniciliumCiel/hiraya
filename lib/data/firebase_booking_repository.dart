@@ -1,13 +1,17 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:http/http.dart' as http;
 
 import '../core/format.dart';
 import '../models/app_notification.dart';
 import '../models/app_user.dart';
 import '../models/booking.dart';
+import '../models/booking_attachment.dart';
 import '../models/booking_change_policy.dart';
 import '../models/instructor_availability.dart';
 import '../models/slot.dart';
@@ -23,12 +27,22 @@ import 'booking_repository.dart';
 /// Collections: users, slots, bookings, notifications (see firestore.rules).
 /// Times are stored as UTC Timestamps; `Timestamp.toDate()` returns local time.
 class FirebaseBookingRepository implements BookingRepository {
-  FirebaseBookingRepository({FirebaseAuth? auth, FirebaseFirestore? db})
+  FirebaseBookingRepository({
+    FirebaseAuth? auth,
+    FirebaseFirestore? db,
+    FirebaseStorage? storage,
+    Uri? storageEmulator,
+  })
     : _auth = auth ?? FirebaseAuth.instance,
-      _db = db ?? FirebaseFirestore.instance;
+      _db = db ?? FirebaseFirestore.instance,
+      _configuredStorage = storage,
+      _storageOrigin = storageEmulator ?? Uri.https('firebasestorage.googleapis.com');
 
   final FirebaseAuth _auth;
   final FirebaseFirestore _db;
+  final FirebaseStorage? _configuredStorage;
+  final Uri _storageOrigin;
+  FirebaseStorage get _storage => _configuredStorage ?? FirebaseStorage.instance;
 
   final _changes = StreamController<void>.broadcast();
   final List<StreamSubscription<dynamic>> _subs = [];
@@ -246,6 +260,7 @@ class FirebaseBookingRepository implements BookingRepository {
         slotId: m['slotId'] as String,
         topic: m['topic'] as String? ?? '',
         fileName: m['fileName'] as String?,
+        attachmentPath: m['attachmentPath'] as String?,
         createdAt: (m['createdAt'] as Timestamp).toDate(),
         status: _status(m['status'], BookingStatus.pending),
       )
@@ -472,63 +487,177 @@ class FirebaseBookingRepository implements BookingRepository {
   };
 
   @override
+  String newBookingId() => _db.collection('bookings').doc().id;
+
+  @override
+  Future<Uint8List> readAttachment(Booking booking) async {
+    final path = booking.attachmentPath;
+    if (path == null) {
+      throw const AttachmentFailure('This booking has no attachment.');
+    }
+
+    // FlutterFire's web getData uses a bearer download URL internally. Fetch
+    // media with the active Firebase ID token so Storage rules authorize it.
+    final client = http.Client();
+    const timeout = Duration(seconds: 30);
+    try {
+      final token = await _auth.currentUser?.getIdToken();
+      if (token == null) {
+        throw const AttachmentFailure('Sign in again to open attachments.');
+      }
+      final uri = _storageOrigin.replace(
+        pathSegments: ['v0', 'b', _storage.bucket, 'o', path],
+        queryParameters: {'alt': 'media'},
+      );
+      final request = http.Request('GET', uri)
+        ..headers['Authorization'] = 'Firebase $token'
+        ..followRedirects = false;
+      final response = await client.send(request).timeout(timeout);
+      if (response.statusCode != 200) {
+        throw AttachmentFailure(switch (response.statusCode) {
+          403 => 'You no longer have access to this attachment.',
+          404 => 'This attachment is no longer available.',
+          _ => 'Could not download the attachment. Please try again.',
+        });
+      }
+      final bytes = BytesBuilder(copy: false);
+      await for (final chunk in response.stream.timeout(timeout)) {
+        if (bytes.length + chunk.length > BookingAttachment.maxBytes) {
+          throw const AttachmentFailure(
+            'This attachment exceeds the 10 MB limit.',
+          );
+        }
+        bytes.add(chunk);
+      }
+      return bytes.takeBytes();
+    } finally {
+      client.close();
+    }
+  }
+
+  Future<void> _discardStagedAttachment(Reference reference) async {
+    try {
+      await reference.delete();
+    } on FirebaseException {
+      // Keep the booking error if Storage is unavailable or the object committed.
+    }
+  }
+
+  @override
   Future<Booking> book({
     required String studentId,
     required String slotId,
     required String topic,
-    String? fileName,
+    String? requestId,
+    BookingAttachment? attachment,
   }) async {
     final slotRef = _slotRef(slotId);
-    final bookingRef = _db.collection('bookings').doc();
+    final bookingRef = _bookingRef(requestId ?? newBookingId());
     final createdAt = DateTime.now();
-    late Booking booking;
+    final uid = _auth.currentUser?.uid;
+
+    // Recover the same booking if a previous commit succeeded before its reply.
+    if (attachment != null) {
+      final slot = await slotRef.get(const GetOptions(source: Source.server));
+      if (!slot.exists) throw SlotUnavailableException();
+      if (slot.data()?['bookingId'] == bookingRef.id) {
+        final existing = await bookingRef.get(
+          const GetOptions(source: Source.server),
+        );
+        if (existing.exists && existing.data()?['studentId'] == studentId) {
+          return _bookingFrom(existing);
+        }
+      }
+      if (slot.data()?['isLocked'] == true) throw SlotUnavailableException();
+    }
+
+    Reference? staged;
+    if (attachment != null) {
+      if (uid == null || _auth.currentUser?.uid != uid) {
+        throw const AttachmentFailure('Sign in again to upload an attachment.');
+      }
+      try {
+        staged = _storage.ref('bookingAttachments/$uid/${bookingRef.id}');
+        final upload = staged.putData(
+          attachment.bytes,
+          SettableMetadata(contentType: attachment.contentType),
+        );
+        await upload.timeout(
+          const Duration(seconds: 45),
+          onTimeout: () async {
+            await upload.cancel();
+            throw TimeoutException('Attachment upload timed out.');
+          },
+        );
+      } catch (_) {
+        throw const AttachmentFailure(
+          'Could not upload the attachment. Check your connection, then retry or remove the file.',
+        );
+      }
+    }
 
     // The transaction makes "check unlocked + lock + create booking" atomic,
     // so two students racing for one slot can't both win.
-    await _db.runTransaction((tx) async {
-      final snap = await tx.get(slotRef);
-      if (!snap.exists || snap.data()!['isLocked'] == true) {
-        throw SlotUnavailableException();
-      }
-      final slot = _slotFrom(snap);
-      tx.update(slotRef, {'isLocked': true, 'inQueue': true, 'bookingId': bookingRef.id});
-      tx.set(bookingRef, {
-        'studentId': studentId,
-        'instructorId': slot.instructorId,
-        'slotId': slotId,
-        'topic': topic,
-        'fileName': fileName,
-        'status': BookingStatus.pending.name,
-        'statusBeforeCancel': BookingStatus.confirmed.name,
-        'createdAt': Timestamp.fromDate(createdAt.toUtc()),
+    try {
+      return await _db.runTransaction((tx) async {
+        final snap = await tx.get(slotRef);
+        if (snap.data()?['bookingId'] == bookingRef.id) {
+          final existing = await tx.get(bookingRef);
+          if (existing.exists && existing.data()?['studentId'] == studentId) {
+            return _bookingFrom(existing);
+          }
+        }
+        if (!snap.exists || snap.data()!['isLocked'] == true) {
+          throw SlotUnavailableException();
+        }
+        final slot = _slotFrom(snap);
+        tx.update(slotRef, {
+          'isLocked': true,
+          'inQueue': true,
+          'bookingId': bookingRef.id,
+        });
+        tx.set(bookingRef, {
+          'studentId': studentId,
+          'instructorId': slot.instructorId,
+          'slotId': slotId,
+          'topic': topic,
+          if (attachment != null) 'fileName': attachment.name,
+          if (staged != null) 'attachmentPath': staged.fullPath,
+          'status': BookingStatus.pending.name,
+          'statusBeforeCancel': BookingStatus.confirmed.name,
+          'createdAt': Timestamp.fromDate(createdAt.toUtc()),
+        });
+        tx.set(
+          _newNotifRef(),
+          _notif(
+            bookingRef.id,
+            slot.instructorId,
+            'New request from ${_name(studentId)} for ${fmtDateTime(slot.start)}.',
+          ),
+        );
+        tx.set(
+          _newNotifRef(),
+          _notif(
+            bookingRef.id,
+            studentId,
+            'Request sent to ${_name(slot.instructorId)} for ${fmtDateTime(slot.start)}. Waiting for approval.',
+          ),
+        );
+        return Booking(
+          id: bookingRef.id,
+          studentId: studentId,
+          instructorId: slot.instructorId,
+          slotId: slotId,
+          topic: topic,
+          fileName: attachment?.name,
+          attachmentPath: staged?.fullPath,
+          createdAt: createdAt,
+        );
       });
-      tx.set(
-        _newNotifRef(),
-        _notif(
-          bookingRef.id,
-          slot.instructorId,
-          'New request from ${_name(studentId)} for ${fmtDateTime(slot.start)}.',
-        ),
-      );
-      tx.set(
-        _newNotifRef(),
-        _notif(
-          bookingRef.id,
-          studentId,
-          'Request sent to ${_name(slot.instructorId)} for ${fmtDateTime(slot.start)}. Waiting for approval.',
-        ),
-      );
-      booking = Booking(
-        id: bookingRef.id,
-        studentId: studentId,
-        instructorId: slot.instructorId,
-        slotId: slotId,
-        topic: topic,
-        fileName: fileName,
-        createdAt: createdAt,
-      );
-    });
-    return booking;
+    } on SlotUnavailableException {
+      if (staged != null) unawaited(_discardStagedAttachment(staged));
+      rethrow;
+    }
   }
 
   @override
@@ -780,17 +909,40 @@ class FirebaseBookingRepository implements BookingRepository {
   }
 
   @override
-  Future<void> markCompleted(String bookingId) async {
-    final b = _booking(bookingId);
-    if (b.status != BookingStatus.confirmed) return;
-    final batch = _db.batch()
-      ..update(_bookingRef(b.id), {'status': BookingStatus.completed.name})
-      ..update(_slotRef(b.slotId), {'inQueue': false, 'bookingId': b.id})
-      ..set(
+  Future<void> markCompleted(String bookingId, {required String notes}) async {
+    final text = notes.trim();
+    if (text.length > maxSessionNotesLength) {
+      throw ArgumentError('Session notes are too long.');
+    }
+    final bookingRef = _bookingRef(bookingId);
+    await _db.runTransaction((tx) async {
+      final snapshot = await tx.get(bookingRef);
+      if (!snapshot.exists) throw StateError('This consultation is unavailable.');
+      final booking = _bookingFrom(snapshot);
+      // A retry after a lost response preserves the previously saved notes.
+      if (booking.status == BookingStatus.completed) return;
+      if (booking.status != BookingStatus.confirmed) {
+        throw StateError('Only confirmed consultations can be completed.');
+      }
+      tx.update(bookingRef, {'status': BookingStatus.completed.name});
+      tx.update(_slotRef(booking.slotId), {'inQueue': false, 'bookingId': booking.id});
+      tx.set(_db.collection('sessionNotes').doc(booking.id), {'text': text});
+      tx.set(
         _newNotifRef(),
-        _notif(b.id, b.studentId, 'Your consultation with ${_name(b.instructorId)} is marked completed.'),
+        _notif(
+          booking.id,
+          booking.studentId,
+          'Your consultation with ${_name(booking.instructorId)} is marked completed.',
+        ),
       );
-    await batch.commit();
+    });
+  }
+
+  @override
+  Future<String?> readSessionNotes(String bookingId) async {
+    final doc = await _db.collection('sessionNotes').doc(bookingId)
+        .get(const GetOptions(source: Source.server));
+    return doc.data()?['text'] as String?;
   }
 
   // --------------------------------------------------------------- queue

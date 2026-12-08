@@ -49,6 +49,7 @@ class Booking {
     required this.topic,
     required this.createdAt,
     this.fileName,
+    this.attachmentPath,
     this.status = BookingStatus.pending,
   });
 
@@ -58,6 +59,7 @@ class Booking {
   String slotId;
   final String topic;
   final String? fileName;
+  final String? attachmentPath;
   final DateTime createdAt;
   BookingStatus status;
 

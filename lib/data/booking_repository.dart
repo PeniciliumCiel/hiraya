@@ -1,8 +1,13 @@
+import 'dart:typed_data';
+
 import '../models/app_notification.dart';
 import '../models/app_user.dart';
 import '../models/booking.dart';
+import '../models/booking_attachment.dart';
 import '../models/instructor_availability.dart';
 import '../models/slot.dart';
+
+const maxSessionNotesLength = 4000;
 
 /// Thrown when a slot is already taken, overlaps, or can't be removed.
 class SlotUnavailableException implements Exception {
@@ -73,14 +78,20 @@ abstract class BookingRepository {
   List<Booking> bookingsForStudent(String studentId);
   List<Booking> bookingsForInstructor(String instructorId);
 
+  /// Allocate once per form so a retry targets the same booking.
+  String newBookingId();
+
   /// Locks the slot and creates a PENDING booking. Throws
   /// [SlotUnavailableException] if the slot is already locked.
   Future<Booking> book({
     required String studentId,
     required String slotId,
     required String topic,
-    String? fileName,
+    String? requestId,
+    BookingAttachment? attachment,
   });
+
+  Future<Uint8List> readAttachment(Booking booking);
 
   /// Either party proposes a cancellation or a new slot. The other party
   /// must approve before the booking changes.
@@ -101,7 +112,12 @@ abstract class BookingRepository {
   // --- Instructor actions ---
   Future<void> reviewRequest(String bookingId, {required bool approve});
   Future<void> reviewCancellation(String bookingId, {required bool approve});
-  Future<void> markCompleted(String bookingId);
+
+  /// Completes a confirmed booking and saves its private notes together.
+  Future<void> markCompleted(String bookingId, {required String notes});
+
+  /// Returns the assigned instructor's notes. Older bookings may have none.
+  Future<String?> readSessionNotes(String bookingId);
 
   // --- Queue ---
   /// 1-based position among active bookings of the same instructor on the

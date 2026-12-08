@@ -13,6 +13,9 @@ service cloud.firestore {
     function booking(id) {
       return /databases/$(database)/documents/bookings/$(id);
     }
+    function sessionNote(id) {
+      return /databases/$(database)/documents/sessionNotes/$(id);
+    }
     function linked() {
       return request.auth != null && exists(link(request.auth.uid));
     }
@@ -102,12 +105,15 @@ service cloud.firestore {
       }
       function validNewBooking(data) {
         let source = get(slot(data.slotId)).data;
-        return data.keys().hasOnly(['studentId', 'instructorId', 'slotId', 'topic', 'fileName', 'status', 'statusBeforeCancel', 'createdAt'])
+        let attachment = data.get('attachmentPath', null);
+        return data.keys().hasOnly(['studentId', 'instructorId', 'slotId', 'topic', 'fileName', 'attachmentPath', 'status', 'statusBeforeCancel', 'createdAt'])
           && data.studentId == profileId() && data.status == 'pending'
           && data.statusBeforeCancel == 'confirmed'
           && data.createdAt is timestamp
           && data.topic is string && data.topic.size() > 0
           && (data.get('fileName', null) == null || data.fileName is string)
+          && (attachment == null || (attachment == 'bookingAttachments/' + request.auth.uid + '/' + id
+              && data.fileName is string && data.fileName.size() > 0 && data.fileName.size() <= 255))
           && source.instructorId == data.instructorId && source.isLocked == false
           && source.start > request.time && hasLock(data.slotId, true);
       }
@@ -142,7 +148,8 @@ service cloud.firestore {
         return ownsInstructor(before.instructorId) && changed.hasOnly(['status'])
           && ((before.status == 'pending' && (after.status == 'confirmed'
                   || (after.status == 'rejected' && released(before.slotId))))
-            || (before.status == 'confirmed' && after.status == 'completed' && hasLock(before.slotId, false))
+            || (before.status == 'confirmed' && after.status == 'completed' && hasLock(before.slotId, false)
+                  && !exists(sessionNote(id)) && getAfter(sessionNote(id)).data.text is string)
             || (before.status == 'cancelRequested' && (after.status == before.statusBeforeCancel
                   || (after.status == 'canceled' && released(before.slotId)))));
       }
@@ -152,6 +159,20 @@ service cloud.firestore {
         && (validInstructorReview(resource.data, request.resource.data, request.resource.data.diff(resource.data).affectedKeys())
           || validProposal(resource.data, request.resource.data, request.resource.data.diff(resource.data).affectedKeys())
           || validChangeReview(resource.data, request.resource.data, request.resource.data.diff(resource.data).affectedKeys()));
+    }
+
+    match /sessionNotes/{bookingId} {
+      function consultation() {
+        return get(booking(bookingId)).data;
+      }
+      allow get: if active() && ownsInstructor(consultation().instructorId)
+        && consultation().status == 'completed';
+      allow create: if active() && ownsInstructor(consultation().instructorId)
+        && consultation().status == 'confirmed'
+        && getAfter(booking(bookingId)).data.status == 'completed'
+        && request.resource.data.keys().hasOnly(['text'])
+        && request.resource.data.text is string
+        && request.resource.data.text.size() <= 4000;
     }
 
     match /notifications/{id} {

@@ -78,10 +78,11 @@ For local verification, start the emulators and run the app in a second terminal
 The emulator launches below use only the `demo-hiraya` project.
 
 ```bash
-firebase emulators:start --project demo-hiraya --only auth,firestore
+firebase emulators:start --project demo-hiraya --only auth,firestore,storage
 flutter run -d emulator-5554 --dart-define=USE_FIREBASE_EMULATOR=true
 flutter run -d chrome --dart-define=USE_FIREBASE_EMULATOR=true
 node test/firebase_auth_emulator_test.mjs
+node test/firebase_auth_emulator_test.mjs --storage
 ```
 
 The Node check creates disposable fixtures and uses separate emulator Auth
@@ -99,6 +100,33 @@ same Auth user and Firestore documents there.
 
 Branch from the lead’s commit containing the auth screens, Firebase repository,
 rules, and tests together.
+
+### Booking attachments
+
+Students can attach one PDF, PNG, or JPEG up to 10 MB. The booking keeps its
+existing owner IDs and adds an optional `attachmentPath`. The assigned instructor
+opens it from Requests on Android or downloads it from Requests on web. Older
+bookings with a display filename still load without an attachment action.
+
+For Firebase mode, provision Cloud Storage on the [Blaze plan](https://firebase.google.com/docs/storage/flutter/start)
+for the configured development bucket
+and deploy both `firestore.rules` and `storage.rules` together after review. Enable
+the Storage rules service permission to read the default Firestore database when
+Firebase prompts for it. Configure the bucket CORS policy for the web app's
+origins and authenticated media GETs if required by your deployment. The rules
+use the instructor's `authProfiles` link to authorize downloads, so remove that
+link when revoking access. The app stores no public download URL. Set up cleanup
+for staged objects that are not referenced by a booking.
+
+### Session notes and instructor History
+
+An instructor can enter optional private notes when completing a confirmed
+consultation and reopen the topic, notes, and attachment from **History**.
+Notes live in `sessionNotes/{bookingId}` and only the assigned instructor
+can read them. Student History still reads the original booking. Student
+visibility of session notes is a separate policy decision. Older completed
+records can open without notes or attachments. Deploy the completion UI and
+Firestore rules together because completion now includes a private note write.
 
 ---
 

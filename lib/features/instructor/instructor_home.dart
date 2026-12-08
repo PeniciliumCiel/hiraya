@@ -11,6 +11,7 @@ import '../../models/booking.dart';
 import '../../state/app_state.dart';
 import '../calendar/appointment_calendar_screen.dart';
 import '../notifications/notifications_screen.dart';
+import 'instructor_history_screen.dart';
 import 'office_hours_screen.dart';
 import 'review_requests_screen.dart';
 
@@ -28,6 +29,7 @@ class _InstructorHomeState extends State<InstructorHome> {
     'Requests',
     'Office hours',
     'Calendar',
+    'History',
     'Notifications',
   ];
 
@@ -61,6 +63,7 @@ class _InstructorHomeState extends State<InstructorHome> {
           ReviewRequestsScreen(),
           OfficeHoursScreen(),
           AppointmentCalendarScreen(),
+          InstructorHistoryScreen(),
           NotificationsScreen(),
         ],
       ),
@@ -83,6 +86,10 @@ class _InstructorHomeState extends State<InstructorHome> {
           const NavigationDestination(
             icon: Icon(Icons.calendar_month_outlined),
             label: 'Calendar',
+          ),
+          const NavigationDestination(
+            icon: Icon(Icons.history),
+            label: 'History',
           ),
           NavigationDestination(
             icon: Badge(
