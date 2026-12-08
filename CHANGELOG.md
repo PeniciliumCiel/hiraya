@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Centered the instructor History test's completion button inside its scrollable viewport and verified the dialog opens before entering notes.
+- Added a Requests-screen direct cancellation regression test and made informational analyzer diagnostics nonfatal in CI. New test run pending.
+
 - Separated request-card progress from modal dialog state and guarded asynchronous dialog navigation.
 - Added Firestore server-read preflight checks in the attachment client and documented Storage link revocation.
 - Expanded regression coverage for the student cancellation History/Alerts UI, attachment test interactions, and revoked Storage access. Runtime verification pending.
