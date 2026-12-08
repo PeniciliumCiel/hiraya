@@ -9,6 +9,8 @@ import '../models/booking_attachment.dart';
 import '../models/instructor_availability.dart';
 import '../models/slot.dart';
 
+enum AppAppearance { system, light, dark }
+
 /// App-wide state. Screens read data via `state.repo` after calling
 /// `context.watch<AppState>()`, and change data ONLY through the methods
 /// below. Actions are async: `await` them inside try/catch in the screen.
@@ -20,6 +22,16 @@ class AppState extends ChangeNotifier {
   }
 
   final BookingRepository repo;
+
+  AppAppearance _appearance = AppAppearance.system;
+  AppAppearance get appearance => _appearance;
+
+  void setAppearance(AppAppearance value) {
+    if (_appearance == value) return;
+    _appearance = value;
+    notifyListeners();
+  }
+
   StreamSubscription<void>? _sub;
 
   AppUser? _user;

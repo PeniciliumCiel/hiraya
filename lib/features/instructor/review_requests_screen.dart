@@ -475,7 +475,11 @@ class _RequestCardState extends State<_RequestCard> {
                     ),
                   ),
                 ),
-                StatusChip(booking.status),
+                if (MediaQuery.sizeOf(context).width < 420 ||
+                    MediaQuery.textScalerOf(context).scale(14) > 18)
+                  Flexible(child: StatusChip(booking.status))
+                else
+                  StatusChip(booking.status),
               ],
             ),
             const SizedBox(height: 8),

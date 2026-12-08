@@ -1,14 +1,18 @@
 import 'package:flutter/material.dart';
 
-ThemeData buildTheme() {
-  final scheme = ColorScheme.fromSeed(seedColor: const Color(0xFF3B5BDB));
-  final textTheme = ThemeData.light().textTheme.apply(fontFamily: 'Roboto');
+ThemeData buildTheme({Brightness brightness = Brightness.light}) {
+  final scheme = ColorScheme.fromSeed(
+    seedColor: const Color(0xFF3B5BDB),
+    brightness: brightness,
+  );
+  final base = ThemeData(colorScheme: scheme, useMaterial3: true);
+  final textTheme = base.textTheme.apply(fontFamily: 'Roboto');
 
-  return ThemeData(
-    colorScheme: scheme,
-    useMaterial3: true,
-    scaffoldBackgroundColor: const Color(0xFFF6F8FC),
-    fontFamily: 'Roboto',
+  return base.copyWith(
+    scaffoldBackgroundColor: brightness == Brightness.dark
+        ? scheme.surface
+        : const Color(0xFFF6F8FC),
+    materialTapTargetSize: MaterialTapTargetSize.padded,
     textTheme: textTheme.copyWith(
       headlineSmall: textTheme.headlineSmall?.copyWith(
         fontWeight: FontWeight.w700,

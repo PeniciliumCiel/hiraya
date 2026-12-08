@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added system/light/dark appearance settings for the running app session and theme-aware profile, calendar, dashboard and office-hours surfaces.
+- Added student/instructor profile access with administrator-managed identity details and existing password-reset flow.
+- Added adaptive student/instructor navigation, calendar day counts and status markers, a Today shortcut, accessible date labels, and responsive calendar agenda layout. Added UI regression tests; runtime verification pending.
+
 - Centered the instructor History test's completion button inside its scrollable viewport and verified the dialog opens before entering notes.
 - Added a Requests-screen direct cancellation regression test and made informational analyzer diagnostics nonfatal in CI. New test run pending.
 

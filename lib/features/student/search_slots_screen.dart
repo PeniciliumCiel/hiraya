@@ -271,7 +271,7 @@ class _StudentMetric extends StatelessWidget {
         decoration: BoxDecoration(
           color: theme.colorScheme.surface,
           borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: const Color(0xFFE9ECF4)),
+          border: Border.all(color: theme.colorScheme.outlineVariant),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -286,8 +286,6 @@ class _StudentMetric extends StatelessWidget {
             ),
             Text(
               label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
               style: theme.textTheme.labelSmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
@@ -312,14 +310,14 @@ class _NextBookingCard extends StatelessWidget {
     if (slot == null) return const _NoUpcomingBooking();
 
     final theme = Theme.of(context);
-    final accent = theme.colorScheme.primary;
+    final accent = theme.colorScheme.onPrimaryContainer;
 
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: theme.colorScheme.surface,
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: const Color(0xFFE2E7F5)),
+        border: Border.all(color: theme.colorScheme.outlineVariant),
       ),
       child: Row(
         children: [
@@ -327,7 +325,7 @@ class _NextBookingCard extends StatelessWidget {
             width: 52,
             padding: const EdgeInsets.symmetric(vertical: 8),
             decoration: BoxDecoration(
-              color: const Color(0xFFEEF1FF),
+              color: theme.colorScheme.primaryContainer,
               borderRadius: BorderRadius.circular(14),
             ),
             child: Column(
@@ -367,11 +365,11 @@ class _NextBookingCard extends StatelessWidget {
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
                 ),
+                const SizedBox(height: 8),
+                StatusChip(booking.status),
               ],
             ),
           ),
-          const SizedBox(width: 8),
-          StatusChip(booking.status),
         ],
       ),
     );
@@ -405,11 +403,11 @@ class _NoUpcomingBooking extends StatelessWidget {
       decoration: BoxDecoration(
         color: theme.colorScheme.surface,
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: const Color(0xFFE9ECF4)),
+        border: Border.all(color: theme.colorScheme.outlineVariant),
       ),
       child: Row(
         children: [
-          const Icon(Icons.event_available, color: Color(0xFF3B5BDB)),
+          Icon(Icons.event_available, color: theme.colorScheme.primary),
           const SizedBox(width: 12),
           Expanded(
             child: Text(
@@ -447,8 +445,8 @@ class _InstructorCard extends StatelessWidget {
       child: ListTile(
         contentPadding: const EdgeInsets.symmetric(horizontal: 15, vertical: 5),
         leading: CircleAvatar(
-          backgroundColor: const Color(0xFFEEF1FF),
-          foregroundColor: theme.colorScheme.primary,
+          backgroundColor: theme.colorScheme.primaryContainer,
+          foregroundColor: theme.colorScheme.onPrimaryContainer,
           child: Text(
             initials,
             style: const TextStyle(fontWeight: FontWeight.w700),

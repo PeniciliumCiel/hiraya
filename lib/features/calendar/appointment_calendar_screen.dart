@@ -55,6 +55,47 @@ class _AppointmentCalendarScreenState extends State<AppointmentCalendarScreen> {
         .toList();
     final theme = Theme.of(context);
 
+    final calendar = _MonthCalendar(
+      month: _month,
+      selectedDay: _selectedDay,
+      appointments: appointments,
+      onPrevious: () => _changeMonth(-1),
+      onNext: () => _changeMonth(1),
+      onSelectDay: _selectDay,
+      onToday: () => _selectDay(DateTime.now()),
+    );
+    final agenda = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          fmtDate(_selectedDay),
+          style: theme.textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Semantics(
+          liveRegion: true,
+          child: Text(
+            '${dayAppointments.length} upcoming ${dayAppointments.length == 1 ? 'meeting' : 'meetings'}',
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        if (dayAppointments.isEmpty)
+          const EmptyState(
+            icon: Icons.event_available_outlined,
+            message: 'No upcoming meetings on this day.',
+          )
+        else
+          ...dayAppointments.map(
+            (appointment) => _AppointmentCard(appointment: appointment),
+          ),
+      ],
+    );
+
     return ListView(
       padding: const EdgeInsets.fromLTRB(18, 12, 18, 28),
       children: [
@@ -72,36 +113,43 @@ class _AppointmentCalendarScreenState extends State<AppointmentCalendarScreen> {
           ),
         ),
         const SizedBox(height: 16),
-        _MonthCalendar(
-          month: _month,
-          selectedDay: _selectedDay,
-          appointments: appointments,
-          onPrevious: () => _changeMonth(-1),
-          onNext: () => _changeMonth(1),
-          onSelectDay: (day) => setState(() {
-            _selectedDay = day;
-            _month = DateTime(day.year, day.month);
-          }),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            if (constraints.maxWidth >= 780) {
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(flex: 3, child: calendar),
+                  const SizedBox(width: 20),
+                  Expanded(flex: 2, child: agenda),
+                ],
+              );
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Align(
+                  alignment: Alignment.center,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 540),
+                    child: calendar,
+                  ),
+                ),
+                const SizedBox(height: 22),
+                agenda,
+              ],
+            );
+          },
         ),
-        const SizedBox(height: 22),
-        Text(
-          fmtDate(_selectedDay),
-          style: theme.textTheme.titleMedium?.copyWith(
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        const SizedBox(height: 10),
-        if (dayAppointments.isEmpty)
-          const EmptyState(
-            icon: Icons.event_available_outlined,
-            message: 'No upcoming meetings on this day.',
-          )
-        else
-          ...dayAppointments.map(
-            (appointment) => _AppointmentCard(appointment: appointment),
-          ),
       ],
     );
+  }
+
+  void _selectDay(DateTime day) {
+    setState(() {
+      _selectedDay = DateTime(day.year, day.month, day.day);
+      _month = DateTime(day.year, day.month);
+    });
   }
 
   void _changeMonth(int offset) {
@@ -137,6 +185,7 @@ class _MonthCalendar extends StatelessWidget {
     required this.onPrevious,
     required this.onNext,
     required this.onSelectDay,
+    required this.onToday,
   });
 
   final DateTime month;
@@ -145,8 +194,12 @@ class _MonthCalendar extends StatelessWidget {
   final VoidCallback onPrevious;
   final VoidCallback onNext;
   final ValueChanged<DateTime> onSelectDay;
+  final VoidCallback onToday;
 
   static const _weekdayLabels = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+  static const _weekdayNames = [
+    'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday',
+  ];
   static const _monthLabels = [
     'January',
     'February',
@@ -198,13 +251,22 @@ class _MonthCalendar extends StatelessWidget {
                 ),
               ],
             ),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: onToday,
+                icon: const Icon(Icons.today_outlined),
+                label: const Text('Today'),
+              ),
+            ),
             Row(
               children: [
-                for (final label in _weekdayLabels)
+                for (var i = 0; i < _weekdayLabels.length; i++)
                   Expanded(
                     child: Center(
                       child: Text(
-                        label,
+                        _weekdayLabels[i],
+                        semanticsLabel: _weekdayNames[i],
                         style: theme.textTheme.labelMedium?.copyWith(
                           color: colors.onSurfaceVariant,
                           fontWeight: FontWeight.w700,
@@ -219,11 +281,12 @@ class _MonthCalendar extends StatelessWidget {
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
               itemCount: cellCount,
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: 7,
                 mainAxisSpacing: 4,
                 crossAxisSpacing: 2,
-                childAspectRatio: 0.9,
+                mainAxisExtent: 24.0 + MediaQuery.textScalerOf(context)
+                    .scale(16).clamp(32.0, 64.0).toDouble(),
               ),
               itemBuilder: (context, index) {
                 final dayNumber = index - firstWeekday + 1;
@@ -234,72 +297,89 @@ class _MonthCalendar extends StatelessWidget {
                 final day = DateTime(month.year, month.month, dayNumber);
                 final isSelected = sameDay(day, selectedDay);
                 final isToday = sameDay(day, DateTime.now());
-                final hasAppointments = appointments.any(
+                final dayBookings = appointments.where(
                   (appointment) => sameDay(appointment.slot.start, day),
-                );
+                ).toList();
+                final count = dayBookings.length;
+                final confirmed = dayBookings.where(
+                  (appointment) => appointment.booking.status == BookingStatus.confirmed,
+                ).length;
+                final statusDescription = '$count meetings, $confirmed confirmed';
+                final marker = isSelected
+                    ? colors.onPrimary
+                    : confirmed == count ? colors.primary : colors.tertiary;
                 final foreground = isSelected
                     ? colors.onPrimary
                     : colors.onSurface;
 
-                return Material(
-                  color: isSelected ? colors.primary : Colors.transparent,
-                  borderRadius: BorderRadius.circular(14),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(14),
-                    onTap: () => onSelectDay(day),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Container(
-                          width: 30,
-                          height: 30,
-                          alignment: Alignment.center,
-                          decoration: isToday && !isSelected
-                              ? BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  border: Border.all(color: colors.primary),
-                                )
-                              : null,
-                          child: Text(
-                            '$dayNumber',
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: foreground,
-                              fontWeight: isSelected || isToday
-                                  ? FontWeight.w700
-                                  : FontWeight.normal,
+                return Semantics(
+                  label: '${fmtDate(day)}, ${day.year}, $statusDescription${isToday ? ', today' : ''}',
+                  selected: isSelected,
+                  button: true,
+                  onTap: () => onSelectDay(day),
+                  excludeSemantics: true,
+                  child: Material(
+                    color: isSelected ? colors.primary : Colors.transparent,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      side: isToday && !isSelected
+                          ? BorderSide(color: colors.primary)
+                          : BorderSide.none,
+                    ),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () => onSelectDay(day),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Flexible(
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  '$dayNumber',
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    color: foreground,
+                                    fontWeight: isSelected || isToday
+                                        ? FontWeight.w700
+                                        : FontWeight.normal,
+                                  ),
+                                ),
+                              ),
                             ),
-                          ),
+                            if (count > 0) ...[
+                              const SizedBox(height: 2),
+                              Flexible(
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    '${confirmed == count ? '' : '! '}$count',
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: marker,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
-                        const SizedBox(height: 2),
-                        Container(
-                          width: 5,
-                          height: 5,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: hasAppointments
-                                ? (isSelected
-                                      ? colors.onPrimary
-                                      : colors.primary)
-                                : Colors.transparent,
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
                 );
               },
             ),
             const SizedBox(height: 6),
-            Row(
+            Wrap(
+              spacing: 14,
+              runSpacing: 6,
               children: [
-                Icon(Icons.circle, size: 9, color: colors.primary),
-                const SizedBox(width: 6),
-                Text(
-                  'Upcoming meeting',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
+                Text('Number = meeting count', style: theme.textTheme.labelSmall),
+                Text('! = awaiting action', style: theme.textTheme.labelSmall?.copyWith(
+                  color: colors.tertiary,
+                )),
               ],
             ),
           ],
@@ -331,12 +411,12 @@ class _AppointmentCard extends StatelessWidget {
               width: 44,
               height: 44,
               decoration: BoxDecoration(
-                color: const Color(0xFFEEF1FF),
+                color: theme.colorScheme.primaryContainer,
                 borderRadius: BorderRadius.circular(13),
               ),
               child: Icon(
                 Icons.event_note_rounded,
-                color: theme.colorScheme.primary,
+                color: theme.colorScheme.onPrimaryContainer,
               ),
             ),
             const SizedBox(width: 12),
@@ -344,19 +424,14 @@ class _AppointmentCard extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          appointment.otherPerson,
-                          style: theme.textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                      StatusChip(booking.status),
-                    ],
+                  Text(
+                    appointment.otherPerson,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
+                  const SizedBox(height: 6),
+                  StatusChip(booking.status),
                   const SizedBox(height: 5),
                   Text(fmtRange(slot.start, slot.end)),
                   const SizedBox(height: 3),
