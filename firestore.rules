@@ -153,10 +153,23 @@ service cloud.firestore {
             || (before.status == 'cancelRequested' && (after.status == before.statusBeforeCancel
                   || (after.status == 'canceled' && released(before.slotId)))));
       }
+      function validDirectCancellation(before, after, changed) {
+        return ownsInstructor(before.instructorId)
+          && before.status == 'confirmed' && after.status == 'canceled'
+          && changed.hasOnly(['status', 'cancellationReason'])
+          && after.cancellationReason is string
+          && after.cancellationReason.size() >= 10 && after.cancellationReason.size() <= 300
+          && beforeCutoff(before.slotId)
+          && get(slot(before.slotId)).data.bookingId == id
+          && get(slot(before.slotId)).data.isLocked == true
+          && get(slot(before.slotId)).data.inQueue == true
+          && released(before.slotId);
+      }
       allow read: if active() && participant(resource.data);
       allow create: if active() && role() == 'student' && validNewBooking(request.resource.data);
       allow update: if active() && participant(resource.data)
         && (validInstructorReview(resource.data, request.resource.data, request.resource.data.diff(resource.data).affectedKeys())
+          || validDirectCancellation(resource.data, request.resource.data, request.resource.data.diff(resource.data).affectedKeys())
           || validProposal(resource.data, request.resource.data, request.resource.data.diff(resource.data).affectedKeys())
           || validChangeReview(resource.data, request.resource.data, request.resource.data.diff(resource.data).affectedKeys()));
     }

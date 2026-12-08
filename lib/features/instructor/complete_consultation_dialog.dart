@@ -45,7 +45,12 @@ class _CompleteConsultationDialogState
         widget.bookingId,
         notes: notes,
       );
-      if (mounted && route?.isCurrent == true) Navigator.of(context).pop(true);
+      if (!mounted || route?.isActive != true) return;
+      if (route?.isCurrent == true) {
+        Navigator.of(context).pop(true);
+      } else {
+        setState(() => _saving = false);
+      }
     } catch (_) {
       if (!mounted || route?.isActive != true) return;
       setState(() {
@@ -57,35 +62,38 @@ class _CompleteConsultationDialogState
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    scrollable: true,
-    title: const Text('Complete consultation'),
-    content: SizedBox(
-      width: 360,
-      child: TextField(
-        controller: _notes,
-        readOnly: _saving,
-        maxLength: maxSessionNotesLength,
-        minLines: 3,
-        maxLines: 5,
-        decoration: InputDecoration(
-          labelText: 'Session notes (optional)',
-          helperText: 'Only you can read these notes.',
-          errorText: _error,
-          errorMaxLines: 3,
-          border: const OutlineInputBorder(),
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_saving,
+    child: AlertDialog(
+      scrollable: true,
+      title: const Text('Complete consultation'),
+      content: SizedBox(
+        width: 360,
+        child: TextField(
+          controller: _notes,
+          readOnly: _saving,
+          maxLength: maxSessionNotesLength,
+          minLines: 3,
+          maxLines: 5,
+          decoration: InputDecoration(
+            labelText: 'Session notes (optional)',
+            helperText: 'Only you can read these notes.',
+            errorText: _error,
+            errorMaxLines: 3,
+            border: const OutlineInputBorder(),
+          ),
         ),
       ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _saving ? null : _save,
+          child: Text(_saving ? 'Saving…' : 'Save and complete'),
+        ),
+      ],
     ),
-    actions: [
-      TextButton(
-        onPressed: _saving ? null : () => Navigator.of(context).pop(),
-        child: const Text('Cancel'),
-      ),
-      FilledButton(
-        onPressed: _saving ? null : _save,
-        child: Text(_saving ? 'Saving…' : 'Save and complete'),
-      ),
-    ],
   );
 }

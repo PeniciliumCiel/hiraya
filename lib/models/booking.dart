@@ -1,6 +1,7 @@
 /// Booking lifecycle:
 ///
 ///   pending --approve--> confirmed --complete--> completed
+///   confirmed --instructor cancels--> canceled
 ///   pending --reject---> rejected
 ///   pending/confirmed --student requests cancel--> cancelRequested
 ///   cancelRequested --instructor approves--> canceled
@@ -65,6 +66,8 @@ class Booking {
 
   /// Remembered so a rejected cancellation can restore the old status.
   BookingStatus statusBeforeCancel = BookingStatus.confirmed;
+
+  String? cancellationReason;
 
   String? changeRequestedBy;
   String? changeReason;

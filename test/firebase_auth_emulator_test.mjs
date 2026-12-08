@@ -196,6 +196,7 @@ await commit(studentToken, [
 ]);
 if (withStorage) {
   await fetchAttachment(instructorToken, 200);
+  await fetchAttachment(studentToken, 403);
   await fetchAttachment(strangerToken, 403);
   await fetchAttachment(otherInstructorToken, 403);
   await fetchAttachment(null, 403);
@@ -257,6 +258,40 @@ await commit('owner', [write(`bookings/${legacyId}`, {
 })]);
 assert.equal((await read(instructorToken, `bookings/${legacyId}`)).fields.topic.stringValue, 'Legacy consultation');
 await read(instructorToken, `sessionNotes/${legacyId}`, 404);
+
+// Separate fixture so the completed booking above remains intact.
+const directSlot = `direct-slot-${suffix}`;
+const directBooking = `direct-booking-${suffix}`;
+const directReason = 'Instructor has a scheduling conflict.';
+await commit(instructorToken, [write(`slots/${directSlot}`, slotData)]);
+await commit(studentToken, [
+  write(`slots/${directSlot}`, { bookingId: directBooking, isLocked: true, inQueue: true }, ['bookingId', 'isLocked', 'inQueue']),
+  write(`bookings/${directBooking}`, {
+    studentId: student.id, instructorId: instructor.id, slotId: directSlot,
+    topic: 'Direct cancellation test', status: 'pending', statusBeforeCancel: 'confirmed', createdAt: new Date(),
+  }),
+]);
+await commit(instructorToken, [write(`bookings/${directBooking}`, { status: 'confirmed' }, ['status'])]);
+const directUpdate = write(`bookings/${directBooking}`, { status: 'canceled', cancellationReason: directReason }, ['status', 'cancellationReason']);
+const directRelease = write(`slots/${directSlot}`, { bookingId: directBooking, isLocked: false, inQueue: false }, ['bookingId', 'isLocked', 'inQueue']);
+const directNotification = write(`notifications/direct-${suffix}`, { bookingId: directBooking, userId: student.id, message: directReason, createdAt: new Date(), read: false });
+await commit(studentToken, [directUpdate, directRelease, directNotification], 403);
+await commit(otherInstructorToken, [directUpdate, directRelease, directNotification], 403);
+await commit(instructorToken, [directUpdate], 403);
+await commit(instructorToken, [directUpdate, directRelease, directNotification]);
+assert.equal((await read(studentToken, `bookings/${directBooking}`)).fields.cancellationReason.stringValue, directReason);
+assert.equal((await read(studentToken, `slots/${directSlot}`)).fields.isLocked.booleanValue, false);
+assert.equal((await read(studentToken, `notifications/direct-${suffix}`)).fields.message.stringValue, directReason);
+await commit(instructorToken, [directUpdate, directRelease, directNotification], 403);
+console.log('Direct instructor cancellation rules checks passed.');
+
+if (withStorage) {
+  // Storage uses the auth link plus the booking (two Firestore documents).
+  // Revoking access must remove that link, not just flip the user active flag.
+  await commit('owner', [{ delete: `${documents}/authProfiles/${instructor.uid}` }]);
+  await fetchAttachment(instructorToken, 403);
+  await read(instructorToken, notesPath, 403);
+}
 
 console.log('Auth and Firestore emulator checks passed for role linking, reset, access, booking, approval, rescheduling, and completion.');
 console.log('Session notes checks passed for atomic completion, retry, persisted reads, legacy records, and private access.');

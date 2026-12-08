@@ -10,11 +10,13 @@ import 'package:provider/provider.dart';
 import '../../core/format.dart';
 import '../../core/widgets.dart';
 import '../../models/booking.dart';
+import '../../models/booking_change_policy.dart';
 import '../../state/app_state.dart';
 import '../bookings/attachment_files.dart';
 import '../bookings/booking_attachment_button.dart';
 import '../bookings/booking_change_dialog.dart';
 import 'complete_consultation_dialog.dart';
+import 'cancel_consultation_dialog.dart';
 
 class ReviewRequestsScreen extends StatelessWidget {
   const ReviewRequestsScreen({
@@ -222,10 +224,14 @@ class _RequestCard extends StatefulWidget {
 
 class _RequestCardState extends State<_RequestCard> {
   bool _busy = false;
+  bool _dialogOpen = false;
 
   Future<void> _complete() async {
     if (_busy) return;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _dialogOpen = true;
+    });
     try {
       await showDialog<bool>(
         context: context,
@@ -234,7 +240,34 @@ class _RequestCardState extends State<_RequestCard> {
             CompleteConsultationDialog(bookingId: widget.booking.id),
       );
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _dialogOpen = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _cancel() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _dialogOpen = true;
+    });
+    try {
+      await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => CancelConsultationDialog(bookingId: widget.booking.id),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _dialogOpen = false;
+        });
+      }
     }
   }
 
@@ -249,6 +282,7 @@ class _RequestCardState extends State<_RequestCard> {
     Future<void> Function() action,
     String successMessage,
   ) async {
+    if (_busy) return;
     setState(() => _busy = true);
     try {
       await action();
@@ -397,6 +431,12 @@ class _RequestCardState extends State<_RequestCard> {
               ],
       BookingStatus.confirmed => [
         OutlinedButton.icon(
+          onPressed: _busy || slot == null || !isBeforeBookingChangeCutoff(slot.start)
+              ? null : _cancel,
+          icon: const Icon(Icons.event_busy),
+          label: const Text('Cancel consultation'),
+        ),
+        OutlinedButton.icon(
           onPressed: _busy
               ? null
               : () => showBookingChangeDialog(context, booking),
@@ -478,7 +518,7 @@ class _RequestCardState extends State<_RequestCard> {
                   children: actions,
                 ),
               ),
-            if (_busy)
+            if (_busy && !_dialogOpen)
               const Padding(
                 padding: EdgeInsets.only(top: 12),
                 child: LinearProgressIndicator(),

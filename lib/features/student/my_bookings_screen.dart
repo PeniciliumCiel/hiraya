@@ -91,6 +91,8 @@ class _BookingCard extends StatelessWidget {
               ),
             const SizedBox(height: 4),
             Text('Topic: ${booking.topic}'),
+            if (booking.cancellationReason != null)
+              Text('Cancellation reason: ${booking.cancellationReason}'),
             if (booking.fileName != null)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
