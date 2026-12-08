@@ -69,7 +69,7 @@ class _CancelConsultationDialogState extends State<CancelConsultationDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('This ends the consultation immediately, releases its slot, and notifies the student. No student approval is required.'),
+            const Text('Regular cancellation is available only two or more calendar days before the appointment (Philippine time). This releases the slot immediately and notifies the student.'),
             const SizedBox(height: 12),
             TextField(
               controller: _reason,

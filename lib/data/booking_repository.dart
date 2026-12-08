@@ -100,6 +100,8 @@ abstract class BookingRepository {
     required String requesterId,
     required String reason,
     String? proposedSlotId,
+    bool emergency = false,
+    String? counterProposalSlotId,
   });
 
   /// Accepts or declines a booking change proposed by the other party.
@@ -107,6 +109,8 @@ abstract class BookingRepository {
     required String bookingId,
     required String reviewerId,
     required bool approve,
+    String? expectedSlotId,
+    bool verifyProposal = false,
   });
 
   // --- Instructor actions ---

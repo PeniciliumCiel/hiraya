@@ -59,9 +59,18 @@ void main() {
           'Queue position #${index + 1}',
         ),
       );
-      await tester.scrollUntilVisible(chip, 200);
-      await tester.tap(chip);
+      final bookingList = find.descendant(
+        of: find.byType(MyBookingsScreen),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(chip, 200, scrollable: bookingList);
+      // A built widget may still be outside the visible viewport.
+      await Scrollable.ensureVisible(tester.element(chip), alignment: 0.5);
       await tester.pumpAndSettle();
+      expect(chip.hitTestable(), findsOneWidget);
+      await tester.tap(chip.hitTestable());
+      await tester.pumpAndSettle();
+      expect(sheet, findsOneWidget);
 
       final rows = tester.widgetList<ListTile>(
         find.descendant(of: sheet, matching: find.byType(ListTile)),

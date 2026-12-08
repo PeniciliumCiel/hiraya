@@ -133,21 +133,27 @@ class AppState extends ChangeNotifier {
     required String bookingId,
     required String reason,
     String? proposedSlotId,
+    bool emergency = false,
+    String? counterProposalSlotId,
   }) => _run(
     () => repo.requestBookingChange(
       bookingId: bookingId,
       requesterId: me.id,
       reason: reason,
       proposedSlotId: proposedSlotId,
+      emergency: emergency,
+      counterProposalSlotId: counterProposalSlotId,
     ),
   );
 
-  Future<void> reviewBookingChange(String bookingId, {required bool approve}) =>
+  Future<void> reviewBookingChange(String bookingId, {required bool approve, String? expectedSlotId, bool verifyProposal = false}) =>
       _run(
         () => repo.reviewBookingChange(
           bookingId: bookingId,
           reviewerId: me.id,
           approve: approve,
+          expectedSlotId: expectedSlotId,
+          verifyProposal: verifyProposal,
         ),
       );
 

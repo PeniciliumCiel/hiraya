@@ -13,3 +13,24 @@ String? bookingChangeReasonError(String reason) {
   }
   return null;
 }
+
+// Campus policy uses Philippine calendar days (UTC+08:00), independent of
+// the browser/device timezone. The day before an appointment is protected.
+DateTime _campusDate(DateTime value) {
+  final pht = value.toUtc().add(const Duration(hours: 8));
+  return DateTime.utc(pht.year, pht.month, pht.day);
+}
+
+bool canCancelNormally(DateTime start, {DateTime? now}) {
+  final current = now ?? DateTime.now();
+  return start.isAfter(current) &&
+      _campusDate(start).difference(_campusDate(current)).inDays >= 2;
+}
+
+bool canRequestCancellation(DateTime start, {required bool emergency, DateTime? now}) {
+  final current = now ?? DateTime.now();
+  return start.isAfter(current) &&
+      (emergency || canCancelNormally(start, now: current));
+}
+
+const cancellationPolicyMessage = 'Today and tomorrow require an emergency request and approval from both participants. Past appointments cannot be canceled.';

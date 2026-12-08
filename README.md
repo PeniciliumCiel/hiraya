@@ -50,8 +50,14 @@ Students and instructors can propose a cancellation or a reschedule with a
 reason. A reschedule proposal reserves an available instructor slot while the
 other participant reviews it. The booking changes only after the other person
 approves; declining releases the proposed slot and keeps the original booking.
-Requests and approvals must happen at least three hours before the existing
-appointment, and reschedule times must also be at least three hours away.
+Rescheduling requires more than three hours before both the original and proposed
+appointments. Either participant can counter with another available time; the
+original reservation remains held while the old proposal is released and the
+replacement held. The recipient must accept the exact new proposal.
+Regular cancellation is permitted only two or more Philippine calendar days in
+advance. Today/tomorrow appointments require a declared emergency and approval
+from the other participant before cancellation; started appointments cannot be
+canceled. Instructor direct cancellation remains available outside that window.
 Both participants receive in-app notifications for proposals and decisions.
 
 ### Authentication and team handoff

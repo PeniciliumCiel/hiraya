@@ -359,7 +359,7 @@ class _RequestCardState extends State<_RequestCard> {
               ? null
               : () => showBookingChangeDialog(context, booking),
           icon: const Icon(Icons.edit_calendar),
-          label: const Text('Request change'),
+          label: const Text('Manage appointment'),
         ),
       ],
       BookingStatus.cancelRequested => [
@@ -374,7 +374,7 @@ class _RequestCardState extends State<_RequestCard> {
           child: const Text('Keep booking'),
         ),
         FilledButton(
-          onPressed: _busy
+          onPressed: _busy || slot == null || !canCancelNormally(slot.start)
               ? null
               : () async {
                   if (await _confirmCancellation(
@@ -414,8 +414,14 @@ class _RequestCardState extends State<_RequestCard> {
                         : 'Decline new time',
                   ),
                 ),
+                if (!booking.changeIsCancellation && slot != null && isBeforeBookingChangeCutoff(slot.start))
+                  OutlinedButton.icon(
+                    onPressed: _busy ? null : () => showBookingChangeDialog(context, booking, counter: true),
+                    icon: const Icon(Icons.edit_calendar),
+                    label: const Text('Suggest another time'),
+                  ),
                 FilledButton(
-                  onPressed: _busy
+                  onPressed: _busy || !canApproveBookingChange(booking, state)
                       ? null
                       : () => reviewBookingChangeWithFeedback(
                           context,
@@ -424,24 +430,25 @@ class _RequestCardState extends State<_RequestCard> {
                         ),
                   child: Text(
                     booking.changeIsCancellation
-                        ? 'Approve cancellation'
+                        ? (booking.changeEmergency ? 'Acknowledge & cancel' : 'Approve cancellation')
                         : 'Approve new time',
                   ),
                 ),
               ],
       BookingStatus.confirmed => [
         OutlinedButton.icon(
-          onPressed: _busy || slot == null || !isBeforeBookingChangeCutoff(slot.start)
-              ? null : _cancel,
+          onPressed: _busy || slot == null || !slot.start.isAfter(DateTime.now())
+              ? null : canCancelNormally(slot.start) ? _cancel
+              : () => showBookingChangeDialog(context, booking, cancellationOnly: true),
           icon: const Icon(Icons.event_busy),
-          label: const Text('Cancel consultation'),
+          label: Text(slot != null && canCancelNormally(slot.start) ? 'Cancel consultation' : 'Emergency cancellation'),
         ),
         OutlinedButton.icon(
           onPressed: _busy
               ? null
               : () => showBookingChangeDialog(context, booking),
           icon: const Icon(Icons.edit_calendar),
-          label: const Text('Request change'),
+          label: const Text('Manage appointment'),
         ),
         FilledButton(
           onPressed: _busy ? null : _complete,
@@ -488,7 +495,7 @@ class _RequestCardState extends State<_RequestCard> {
                 ),
               ),
             if (booking.status == BookingStatus.changeRequested)
-              _InstructorChangeDetails(booking: booking),
+              BookingChangeSummary(booking: booking),
             if (booking.attachmentPath != null && booking.fileName != null)
               Align(
                 alignment: Alignment.centerLeft,
@@ -525,35 +532,6 @@ class _RequestCardState extends State<_RequestCard> {
               ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _InstructorChangeDetails extends StatelessWidget {
-  const _InstructorChangeDetails({required this.booking});
-
-  final Booking booking;
-
-  @override
-  Widget build(BuildContext context) {
-    final repo = context.read<AppState>().repo;
-    final proposedSlot = booking.proposedSlotId == null
-        ? null
-        : repo.slotById(booking.proposedSlotId!);
-    final requester = repo.userById(booking.changeRequestedBy ?? '');
-    final proposal = booking.changeIsCancellation
-        ? 'requests cancellation'
-        : 'suggests ${proposedSlot == null ? 'a new time' : fmtDateTime(proposedSlot.start)}';
-    final waitingForStudent = booking.changeRequestedBy == booking.instructorId;
-
-    return Padding(
-      padding: const EdgeInsets.only(top: 6),
-      child: Text(
-        '${requester?.name ?? 'Participant'} $proposal.\n'
-        'Reason: ${booking.changeReason ?? 'No reason provided.'}'
-        '${waitingForStudent ? '\nWaiting for the student to approve. The current appointment remains active until then.' : ''}',
-        style: Theme.of(context).textTheme.bodySmall,
       ),
     );
   }
