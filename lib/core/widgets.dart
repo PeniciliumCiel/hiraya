@@ -22,17 +22,18 @@ class StatusChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = statusColor(status);
+    final dark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
-        color: c.shade50,
+        color: dark ? c.shade900 : c.shade50,
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: c.shade200),
+        border: Border.all(color: dark ? c.shade700 : c.shade200),
       ),
       child: Text(
         status.label,
         style: TextStyle(
-          color: c.shade800,
+          color: dark ? c.shade50 : c.shade800,
           fontSize: 12,
           fontWeight: FontWeight.w600,
         ),
@@ -55,12 +56,18 @@ class EmptyState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 56, color: Colors.grey),
+            Icon(
+              icon,
+              size: 56,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
             const SizedBox(height: 12),
             Text(
               message,
               textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.grey.shade600),
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
             ),
           ],
         ),

@@ -79,19 +79,28 @@ class ConsultApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final appearance = context.select<AppState, AppAppearance>(
+      (state) => state.appearance,
+    );
     return MaterialApp(
       title: 'Student Consultation Appointment System',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(),
+      darkTheme: buildTheme(brightness: Brightness.dark),
+      themeMode: switch (appearance) {
+        AppAppearance.system => ThemeMode.system,
+        AppAppearance.light => ThemeMode.light,
+        AppAppearance.dark => ThemeMode.dark,
+      },
       home: RootGate(useMock: useMock),
-      // On web, keep the app phone-sized so it looks like the real thing.
+      // Use the available desktop space without stretching content indefinitely.
       builder: (context, child) {
         if (!kIsWeb) return child!;
         return ColoredBox(
-          color: const Color(0xFFE4E9F2),
+          color: Theme.of(context).colorScheme.surfaceContainerHighest,
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 430),
+              constraints: const BoxConstraints(maxWidth: 1180),
               child: child,
             ),
           ),

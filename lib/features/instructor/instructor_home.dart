@@ -8,7 +8,9 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../models/booking.dart';
+import '../../core/adaptive_home_scaffold.dart';
 import '../../state/app_state.dart';
+import '../profile/profile_screen.dart';
 import '../calendar/appointment_calendar_screen.dart';
 import '../notifications/notifications_screen.dart';
 import 'instructor_history_screen.dart';
@@ -46,10 +48,11 @@ class _InstructorHomeState extends State<InstructorHome> {
         )
         .length;
 
-    return Scaffold(
+    return AdaptiveHomeScaffold(
       appBar: AppBar(
         title: Text(_titles[_index]),
         actions: [
+          const ProfileButton(),
           IconButton(
             tooltip: 'Log out',
             icon: const Icon(Icons.logout),
@@ -67,40 +70,38 @@ class _InstructorHomeState extends State<InstructorHome> {
           NotificationsScreen(),
         ],
       ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _index,
-        onDestinationSelected: (i) => setState(() => _index = i),
-        destinations: [
-          NavigationDestination(
-            icon: Badge(
-              isLabelVisible: todo > 0,
-              label: Text('$todo'),
-              child: const Icon(Icons.inbox_outlined),
-            ),
-            label: 'Requests',
+      selectedIndex: _index,
+      onDestinationSelected: (i) => setState(() => _index = i),
+      destinations: [
+        NavigationDestination(
+          icon: Badge(
+            isLabelVisible: todo > 0,
+            label: Text('$todo'),
+            child: const Icon(Icons.inbox_outlined),
           ),
-          const NavigationDestination(
-            icon: Icon(Icons.schedule),
-            label: 'Office hours',
+          label: 'Requests',
+        ),
+        const NavigationDestination(
+          icon: Icon(Icons.schedule),
+          label: 'Office hours',
+        ),
+        const NavigationDestination(
+          icon: Icon(Icons.calendar_month_outlined),
+          label: 'Calendar',
+        ),
+        const NavigationDestination(
+          icon: Icon(Icons.history),
+          label: 'History',
+        ),
+        NavigationDestination(
+          icon: Badge(
+            isLabelVisible: state.unreadCount > 0,
+            label: Text('${state.unreadCount}'),
+            child: const Icon(Icons.notifications_outlined),
           ),
-          const NavigationDestination(
-            icon: Icon(Icons.calendar_month_outlined),
-            label: 'Calendar',
-          ),
-          const NavigationDestination(
-            icon: Icon(Icons.history),
-            label: 'History',
-          ),
-          NavigationDestination(
-            icon: Badge(
-              isLabelVisible: state.unreadCount > 0,
-              label: Text('${state.unreadCount}'),
-              child: const Icon(Icons.notifications_outlined),
-            ),
-            label: 'Alerts',
-          ),
-        ],
-      ),
+          label: 'Alerts',
+        ),
+      ],
     );
   }
 }

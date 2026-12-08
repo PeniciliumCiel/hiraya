@@ -102,7 +102,7 @@ class _SignInScreenState extends State<SignInScreen> {
               : () => Navigator.of(context).push<void>(
                   MaterialPageRoute(
                     builder: (_) =>
-                        _ResetPasswordScreen(email: _email.text.trim()),
+                        PasswordResetScreen(email: _email.text.trim()),
                   ),
                 ),
           child: const Text('Forgot password?'),
@@ -117,16 +117,21 @@ class _SignInScreenState extends State<SignInScreen> {
   );
 }
 
-class _ResetPasswordScreen extends StatefulWidget {
-  const _ResetPasswordScreen({required this.email});
+class PasswordResetScreen extends StatefulWidget {
+  const PasswordResetScreen({
+    super.key,
+    required this.email,
+    this.returnLabel = 'Back to sign in',
+  });
 
   final String email;
+  final String returnLabel;
 
   @override
-  State<_ResetPasswordScreen> createState() => _ResetPasswordScreenState();
+  State<PasswordResetScreen> createState() => _ResetPasswordScreenState();
 }
 
-class _ResetPasswordScreenState extends State<_ResetPasswordScreen> {
+class _ResetPasswordScreenState extends State<PasswordResetScreen> {
   final _form = GlobalKey<FormState>();
   late final _email = TextEditingController(text: widget.email);
   bool _busy = false;
@@ -191,7 +196,7 @@ class _ResetPasswordScreenState extends State<_ResetPasswordScreen> {
       ],
       TextButton(
         onPressed: _busy ? null : () => Navigator.of(context).pop(),
-        child: const Text('Back to sign in'),
+        child: Text(widget.returnLabel),
       ),
     ],
   );
@@ -270,7 +275,9 @@ class _AuthPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
-      backgroundColor: const Color(0xFFF1EFFB),
+      backgroundColor: theme.brightness == Brightness.dark
+          ? theme.colorScheme.surface
+          : const Color(0xFFF1EFFB),
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(

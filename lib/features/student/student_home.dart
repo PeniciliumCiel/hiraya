@@ -7,7 +7,9 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/adaptive_home_scaffold.dart';
 import '../../state/app_state.dart';
+import '../profile/profile_screen.dart';
 import '../calendar/appointment_calendar_screen.dart';
 import '../notifications/notifications_screen.dart';
 import 'my_bookings_screen.dart';
@@ -34,10 +36,11 @@ class _StudentHomeState extends State<StudentHome> {
   Widget build(BuildContext context) {
     final state = context.watch<AppState>();
 
-    return Scaffold(
+    return AdaptiveHomeScaffold(
       appBar: AppBar(
         title: Text(_titles[_index]),
         actions: [
+          const ProfileButton(),
           IconButton(
             tooltip: 'Log out',
             icon: const Icon(Icons.logout),
@@ -54,29 +57,27 @@ class _StudentHomeState extends State<StudentHome> {
           NotificationsScreen(),
         ],
       ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _index,
-        onDestinationSelected: (i) => setState(() => _index = i),
-        destinations: [
-          const NavigationDestination(icon: Icon(Icons.search), label: 'Find'),
-          const NavigationDestination(
-            icon: Icon(Icons.calendar_month_outlined),
-            label: 'Calendar',
+      selectedIndex: _index,
+      onDestinationSelected: (i) => setState(() => _index = i),
+      destinations: [
+        const NavigationDestination(icon: Icon(Icons.search), label: 'Find'),
+        const NavigationDestination(
+          icon: Icon(Icons.calendar_month_outlined),
+          label: 'Calendar',
+        ),
+        const NavigationDestination(
+          icon: Icon(Icons.event_note),
+          label: 'Bookings',
+        ),
+        NavigationDestination(
+          icon: Badge(
+            isLabelVisible: state.unreadCount > 0,
+            label: Text('${state.unreadCount}'),
+            child: const Icon(Icons.notifications_outlined),
           ),
-          const NavigationDestination(
-            icon: Icon(Icons.event_note),
-            label: 'Bookings',
-          ),
-          NavigationDestination(
-            icon: Badge(
-              isLabelVisible: state.unreadCount > 0,
-              label: Text('${state.unreadCount}'),
-              child: const Icon(Icons.notifications_outlined),
-            ),
-            label: 'Alerts',
-          ),
-        ],
-      ),
+          label: 'Alerts',
+        ),
+      ],
     );
   }
 }

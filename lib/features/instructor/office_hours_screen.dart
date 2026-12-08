@@ -77,7 +77,7 @@ class OfficeHoursScreen extends StatelessWidget {
                   'Weekly availability',
                   style: theme.textTheme.titleLarge?.copyWith(
                     fontWeight: FontWeight.w700,
-                    color: const Color(0xFF20243A),
+                    color: theme.colorScheme.onSurface,
                   ),
                 ),
               ),
@@ -111,7 +111,7 @@ class OfficeHoursScreen extends StatelessWidget {
                   'Upcoming slots',
                   style: theme.textTheme.titleLarge?.copyWith(
                     fontWeight: FontWeight.w700,
-                    color: const Color(0xFF20243A),
+                    color: theme.colorScheme.onSurface,
                   ),
                 ),
               ),
@@ -441,7 +441,7 @@ class _SummaryCard extends StatelessWidget {
           Text(
             '$count',
             style: theme.textTheme.headlineMedium?.copyWith(
-              color: const Color(0xFF20243A),
+              color: theme.colorScheme.onSurface,
               fontWeight: FontWeight.w700,
             ),
           ),
@@ -488,8 +488,10 @@ class _OfficeHourCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final statusColor = isBooked
-        ? const Color(0xFFE99A32)
-        : const Color(0xFF2E9D68);
+        ? theme.colorScheme.tertiary
+        : theme.brightness == Brightness.dark
+        ? Colors.green.shade200
+        : Colors.green.shade800;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
@@ -497,7 +499,7 @@ class _OfficeHourCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: theme.colorScheme.surface,
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: const Color(0xFFE9ECF4)),
+        border: Border.all(color: theme.colorScheme.outlineVariant),
       ),
       child: Row(
         children: [
@@ -506,8 +508,8 @@ class _OfficeHourCard extends StatelessWidget {
             padding: const EdgeInsets.symmetric(vertical: 9),
             decoration: BoxDecoration(
               color: isBooked
-                  ? const Color(0xFFFFF5E8)
-                  : const Color(0xFFEEF1FF),
+                  ? theme.colorScheme.tertiaryContainer
+                  : theme.colorScheme.primaryContainer,
               borderRadius: BorderRadius.circular(15),
             ),
             child: Column(
@@ -515,7 +517,9 @@ class _OfficeHourCard extends StatelessWidget {
                 Text(
                   _month(date.month),
                   style: theme.textTheme.labelSmall?.copyWith(
-                    color: isBooked ? statusColor : const Color(0xFF3B5BDB),
+                    color: isBooked
+                        ? theme.colorScheme.onTertiaryContainer
+                        : theme.colorScheme.onPrimaryContainer,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
@@ -559,11 +563,13 @@ class _OfficeHourCard extends StatelessWidget {
                       color: statusColor,
                     ),
                     const SizedBox(width: 5),
-                    Text(
-                      isBooked ? 'Booked' : 'Available to students',
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        color: statusColor,
-                        fontWeight: FontWeight.w600,
+                    Flexible(
+                      child: Text(
+                        isBooked ? 'Booked' : 'Available to students',
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: statusColor,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                   ],
@@ -572,9 +578,12 @@ class _OfficeHourCard extends StatelessWidget {
             ),
           ),
           if (isBooked)
-            const Padding(
-              padding: EdgeInsets.only(left: 8),
-              child: Icon(Icons.lock_outline, color: Color(0xFFADB3C3)),
+            Padding(
+              padding: const EdgeInsets.only(left: 8),
+              child: Icon(
+                Icons.lock_outline,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
             )
           else
             Row(
@@ -582,14 +591,12 @@ class _OfficeHourCard extends StatelessWidget {
               children: [
                 IconButton(
                   tooltip: 'Edit slot',
-                  visualDensity: VisualDensity.compact,
                   icon: const Icon(Icons.edit_outlined),
                   color: theme.colorScheme.onSurfaceVariant,
                   onPressed: onEdit,
                 ),
                 IconButton(
                   tooltip: 'Remove slot',
-                  visualDensity: VisualDensity.compact,
                   icon: const Icon(Icons.delete_outline_rounded),
                   color: theme.colorScheme.onSurfaceVariant,
                   onPressed: onRemove,
@@ -631,14 +638,14 @@ class _EmptySlots extends StatelessWidget {
       decoration: BoxDecoration(
         color: theme.colorScheme.surface,
         borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: const Color(0xFFE9ECF4)),
+        border: Border.all(color: theme.colorScheme.outlineVariant),
       ),
       child: Column(
         children: [
-          const Icon(
+          Icon(
             Icons.calendar_month_rounded,
             size: 42,
-            color: Color(0xFF3B5BDB),
+            color: theme.colorScheme.primary,
           ),
           const SizedBox(height: 12),
           Text(
