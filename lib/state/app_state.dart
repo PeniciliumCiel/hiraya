@@ -173,6 +173,9 @@ class AppState extends ChangeNotifier {
   Future<void> reviewCancellation(String bookingId, {required bool approve}) =>
       _run(() => repo.reviewCancellation(bookingId, approve: approve));
 
+  Future<void> cancelConsultation(String bookingId, {required String reason}) =>
+      _run(() => repo.cancelConsultation(bookingId, reason: reason));
+
   Future<void> markCompleted(String bookingId, {required String notes}) =>
       _run(() => repo.markCompleted(bookingId, notes: notes));
 

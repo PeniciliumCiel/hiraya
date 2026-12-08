@@ -113,6 +113,9 @@ abstract class BookingRepository {
   Future<void> reviewRequest(String bookingId, {required bool approve});
   Future<void> reviewCancellation(String bookingId, {required bool approve});
 
+  /// Direct cancellation by the assigned instructor, subject to the change cutoff.
+  Future<void> cancelConsultation(String bookingId, {required String reason});
+
   /// Completes a confirmed booking and saves its private notes together.
   Future<void> markCompleted(String bookingId, {required String notes});
 

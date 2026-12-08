@@ -10,11 +10,13 @@ import 'package:provider/provider.dart';
 import '../../core/format.dart';
 import '../../core/widgets.dart';
 import '../../models/booking.dart';
+import '../../models/booking_change_policy.dart';
 import '../../state/app_state.dart';
 import '../bookings/attachment_files.dart';
 import '../bookings/booking_attachment_button.dart';
 import '../bookings/booking_change_dialog.dart';
 import 'complete_consultation_dialog.dart';
+import 'cancel_consultation_dialog.dart';
 
 class ReviewRequestsScreen extends StatelessWidget {
   const ReviewRequestsScreen({
@@ -238,6 +240,20 @@ class _RequestCardState extends State<_RequestCard> {
     }
   }
 
+  Future<void> _cancel() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => CancelConsultationDialog(bookingId: widget.booking.id),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   void _toast(BuildContext context, String message) {
     ScaffoldMessenger.of(
       context,
@@ -396,6 +412,12 @@ class _RequestCardState extends State<_RequestCard> {
                 ),
               ],
       BookingStatus.confirmed => [
+        OutlinedButton.icon(
+          onPressed: _busy || slot == null || !isBeforeBookingChangeCutoff(slot.start)
+              ? null : _cancel,
+          icon: const Icon(Icons.event_busy),
+          label: const Text('Cancel consultation'),
+        ),
         OutlinedButton.icon(
           onPressed: _busy
               ? null

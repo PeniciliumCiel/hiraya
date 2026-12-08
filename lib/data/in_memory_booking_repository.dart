@@ -655,6 +655,32 @@ class InMemoryBookingRepository implements BookingRepository {
   }
 
   @override
+  Future<void> cancelConsultation(String bookingId, {required String reason}) async {
+    final b = _booking(bookingId);
+    if (_current?.role != UserRole.instructor || _current?.id != b.instructorId) {
+      throw StateError('Only the assigned instructor can cancel this consultation.');
+    }
+    final normalized = reason.trim();
+    final error = bookingChangeReasonError(normalized);
+    if (error != null) throw StateError(error);
+    if (b.status == BookingStatus.canceled && b.cancellationReason != null) return;
+    if (b.status != BookingStatus.confirmed) {
+      throw StateError('Only confirmed consultations can be canceled directly.');
+    }
+    final slot = slotById(b.slotId);
+    if (slot == null || !slot.isLocked || !slot.inQueue || slot.instructorId != b.instructorId) {
+      throw StateError('The consultation slot is no longer reserved for this booking.');
+    }
+    if (!isBeforeBookingChangeCutoff(slot.start)) {
+      throw StateError('Cancellations must be made more than 3 hours before the appointment.');
+    }
+    b.status = BookingStatus.canceled;
+    b.cancellationReason = normalized;
+    _release(slot);
+    _notify(b.studentId, 'Your instructor canceled your consultation. Reason: $normalized');
+  }
+
+  @override
   Future<void> markCompleted(String bookingId, {required String notes}) async {
     final b = _booking(bookingId);
     _requireAssignedInstructor(b);

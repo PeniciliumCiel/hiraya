@@ -265,6 +265,7 @@ class FirebaseBookingRepository implements BookingRepository {
         status: _status(m['status'], BookingStatus.pending),
       )
       ..statusBeforeCancel = _status(m['statusBeforeCancel'], BookingStatus.confirmed)
+      ..cancellationReason = m['cancellationReason'] as String?
       ..changeRequestedBy = m['changeRequestedBy'] as String?
       ..changeReason = m['changeReason'] as String?
       ..proposedSlotId = m['proposedSlotId'] as String?
@@ -906,6 +907,50 @@ class FirebaseBookingRepository implements BookingRepository {
         );
     }
     await batch.commit();
+  }
+
+  @override
+  Future<void> cancelConsultation(String bookingId, {required String reason}) async {
+    final normalized = reason.trim();
+    final error = bookingChangeReasonError(normalized);
+    if (error != null) throw StateError(error);
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) throw StateError('Sign in again to cancel a consultation.');
+    final bookingRef = _bookingRef(bookingId);
+    final linkRef = _db.collection('authProfiles').doc(uid);
+    final notificationRef = _newNotifRef();
+    await _db.runTransaction((tx) async {
+      final snapshot = await tx.get(bookingRef);
+      final link = await tx.get(linkRef);
+      if (!snapshot.exists) throw StateError('This consultation is unavailable.');
+      final booking = _bookingFrom(snapshot);
+      if (link.data()?['profileId'] != booking.instructorId) {
+        throw StateError('Only the assigned instructor can cancel this consultation.');
+      }
+      // Retrying a committed direct cancellation must not notify twice.
+      if (booking.status == BookingStatus.canceled && booking.cancellationReason != null) return;
+      if (booking.status != BookingStatus.confirmed) {
+        throw StateError('Only confirmed consultations can be canceled directly.');
+      }
+      final slotRef = _slotRef(booking.slotId);
+      final slotSnapshot = await tx.get(slotRef);
+      final slotData = slotSnapshot.data();
+      if (slotData == null || slotData['bookingId'] != bookingId ||
+          slotData['isLocked'] != true || slotData['inQueue'] != true ||
+          slotData['instructorId'] != booking.instructorId) {
+        throw StateError('The consultation slot is no longer reserved for this booking.');
+      }
+      if (!isBeforeBookingChangeCutoff(_slotFrom(slotSnapshot).start)) {
+        throw StateError('Cancellations must be made more than 3 hours before the appointment.');
+      }
+      tx.update(bookingRef, {
+        'status': BookingStatus.canceled.name,
+        'cancellationReason': normalized,
+      });
+      tx.update(slotRef, _freed(bookingId));
+      tx.set(notificationRef, _notif(bookingId, booking.studentId,
+        'Your instructor canceled your consultation. Reason: $normalized'));
+    });
   }
 
   @override
